@@ -1257,6 +1257,8 @@ def main():
                          help="Embeddings de cada chunk (bge-m3)")
     llm_grp.add_argument("--completo", action="store_true",
                          help="Todas as etapas de LLM acima")
+    llm_grp.add_argument("--indexar", action="store_true",
+                         help="Indexa o resultado para busca/perguntas (python -m app.rag)")
     llm_grp.add_argument("--idioma", default="português",
                          help="Idioma das descrições/resumos (padrão: português)")
     args = p.parse_args()
@@ -1330,6 +1332,10 @@ def main():
             json.dump(d, f, ensure_ascii=False, indent=2)
         for aviso in d["avisos"]:
             print(f"   ⚠️  {aviso}")
+        if args.indexar:
+            from app.indice import Indice
+            r = Indice().indexar({**d, "chunks": chunks})
+            print(f"   🔎 Indexado: {r['chunks']} chunks ({r['com_embedding']} com embedding)")
         if d.get("resumo"):
             print(f"\n📝 Resumo do documento:\n{d['resumo']['documento']['resumo']}\n")
         print(f"✅ {len(chunks)} chunks: {saida}  (+ {Path(saida).with_suffix('.doc.json')})")

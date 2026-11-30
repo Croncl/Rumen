@@ -49,7 +49,9 @@ def test_extract_blocos_compativel(pdf_com_secoes):
 def test_jobs_fluxo_completo(pdf_com_secoes, monkeypatch, tmp_path):
     import time
     from app import jobs, llm
+    import app.indice
     monkeypatch.setattr(jobs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(app.indice, "CAMINHO_PADRAO", str(tmp_path / "indice.sqlite"))
     monkeypatch.setattr(llm, "verificar_modelos", lambda *m: None)
     monkeypatch.setattr(llm, "embed", lambda m, t: [[1.0] for _ in t])
     monkeypatch.setattr(llm, "_cache", llm.Cache(":memory:"))
@@ -66,6 +68,13 @@ def test_jobs_fluxo_completo(pdf_com_secoes, monkeypatch, tmp_path):
     assert s["estado"] == "concluido", s
     d = client.get(f"/jobs/{job}/resultado").json()
     assert all(c["embedding"] == [1.0] for c in d["chunks"])
+    assert d["indexacao"]["com_embedding"] == len(d["chunks"])
+    docs = client.get("/indice/documentos").json()["documentos"]
+    assert [x["doc_id"] for x in docs] == [d["doc_id"]]
+    r = client.post("/buscar", json={"pergunta": "Introducao", "modo": "palavras", "k": 3})
+    assert r.status_code == 200 and r.json()["resultados"]
+    assert client.delete(f"/indice/documentos/{d['doc_id']}").status_code == 200
+    assert client.get(f"/indice/documentos/{d['doc_id']}").status_code == 404
     linhas = client.get(f"/jobs/{job}/resultado?formato=jsonl").text.splitlines()
     assert len(linhas) == len(d["chunks"])
 

@@ -193,6 +193,40 @@ curl http://localhost:8000/llm/status                   # Ollama e modelos insta
 - Os modelos são configuráveis por variável de ambiente: `OLLAMA_URL`, `RUMEN_MODELO_TEXTO`, `RUMEN_MODELO_RESUMO`, `RUMEN_MODELO_VISAO`, `RUMEN_MODELO_EMBED`, `RUMEN_CACHE`, `RUMEN_DATA_DIR`.
 - **Docker:** o container acessa o Ollama do host via `host.docker.internal`. No Linux, o Ollama precisa escutar fora do localhost (`OLLAMA_HOST=0.0.0.0` no serviço do Ollama).
 
+## 🔎 RAG: busca e perguntas com citações
+
+Os documentos processados vão para um índice local num único arquivo SQLite. A busca vetorial usa `sqlite-vec` e a busca por palavras usa FTS5, sem servidor. A **busca híbrida** combina:
+- **semântica** (embeddings bge-m3): acha o significado, inclusive entre idiomas;
+- **palavras** (BM25): acha termos exatos, como nomes, siglas e notação.
+
+As duas listas são fundidas por *Reciprocal Rank Fusion*. Trechos marcados como `sem_conteudo` (sumários, índices) ficam fora.
+
+```bash
+# processar + indexar
+python -m app.extractor livro.pdf --modo jsonl --completo --indexar
+#   ou indexar uma saída existente
+python -m app.rag indexar livro.doc.json
+
+python -m app.rag listar
+python -m app.rag buscar "equação de Bellman" -k 5
+python -m app.rag perguntar "Qual a diferença entre valor de estado e retorno?"
+python -m app.rag remover <doc_id>
+```
+
+API:
+
+```bash
+# jobs são indexados automaticamente (indexar=true por padrão)
+curl -F "arquivo=@livro.pdf" http://localhost:8000/jobs
+
+curl -X POST localhost:8000/buscar    -H "Content-Type: application/json" -d '{"pergunta": "equação de Bellman", "k": 5}'
+curl -X POST localhost:8000/perguntar -H "Content-Type: application/json" -d '{"pergunta": "O que é valor de estado?"}'
+curl localhost:8000/indice/documentos            # lista
+curl localhost:8000/indice/documentos/<doc_id>   # metadados + resumo hierárquico
+```
+
+`/perguntar` responde **apenas** com base nos trechos encontrados, citando `[n]` e devolvendo as fontes (documento, seção e páginas). Quando os trechos não bastam, avisa (`"suficiente": false`). O modelo padrão é o `qwen3.5:9b-mtp-q8_0` (`RUMEN_MODELO_RESPOSTA`), e cada resposta leva cerca de 30–40 s em CPU. O índice fica em `RUMEN_INDICE` (padrão: `RUMEN_DATA_DIR/indice.sqlite`).
+
 ### Testes
 
 ```bash

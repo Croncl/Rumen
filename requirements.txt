@@ -25,6 +25,7 @@ python-multipart==0.0.32
 PyYAML==6.0.3
 setuptools==82.0.1
 starlette==1.2.1
+sqlite-vec==0.1.9
 tiktoken==0.14.0
 typing-inspection==0.4.2
 typing_extensions==4.15.0

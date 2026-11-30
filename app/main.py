@@ -8,6 +8,9 @@ Endpoints:
   POST /jobs          → ingestão + LLM em segundo plano (figuras, resumo, embeddings)
   GET  /jobs/{id}     → progresso do job; /jobs/{id}/resultado → resultado
   GET  /llm/status    → Ollama e modelos configurados
+  POST /buscar        → busca híbrida (semântica + palavras) no índice
+  POST /perguntar     → resposta do LLM com citações das fontes (RAG)
+  /indice/...         → documentos indexados (listar, ver, remover, indexar job)
   POST /extract       → txt / json / blocos
   POST /html          → HTML dark-theme completo
   POST /diagnostico   → relatório do arquivo
@@ -42,6 +45,9 @@ from app import ingest as ing
 from app import jobs
 from app import llm
 from app import enriquecer as enr
+from app import rag
+from app.indice import ErroIndice, Indice
+from pydantic import BaseModel, Field
 from app.chunking import dividir
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -234,6 +240,20 @@ def llm_status():
                         for k, m in config.items()}}
 
 
+def _executar_e_indexar(caminho, nome, progresso=None, **kwargs):
+    d = enr.executar(caminho, nome, progresso=progresso, **kwargs)
+    if progresso:
+        progresso("indexacao", 0, 1)
+    idx = Indice()
+    try:
+        d["indexacao"] = idx.indexar(d)
+    finally:
+        idx.fechar()
+    if progresso:
+        progresso("indexacao", 1, 1)
+    return d
+
+
 @app.post("/jobs", tags=["LLM"], status_code=202)
 async def criar_job(
     arquivo: UploadFile = File(..., description="Arquivo PDF, .ipynb ou imagem"),
@@ -247,6 +267,7 @@ async def criar_job(
     resumo: bool = Form(True, description="Resumo hierárquico (seções → capítulos → documento)"),
     embeddings: bool = Form(True, description="Embeddings (bge-m3) de cada chunk"),
     idioma: str = Form("português", description="Idioma das descrições e resumos"),
+    indexar: bool = Form(True, description="Indexa o resultado para /buscar e /perguntar"),
 ):
     """
     Inicia o processamento completo em segundo plano e devolve o `id` do job.
@@ -272,8 +293,9 @@ async def criar_job(
         tmp.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail=str(e))
 
+    funcao = _executar_e_indexar if indexar else enr.executar
     job_id = jobs.criar(
-        tmp, arquivo.filename or "arquivo", enr.executar, etapas=etapas, idioma=idioma,
+        tmp, arquivo.filename or "arquivo", funcao, etapas=etapas, idioma=idioma,
         ingest_kwargs={"paginas": pags, "metodo": metodo, "tabelas": tabelas},
         chunk_kwargs={"max_tokens": max_tokens, "overlap_tokens": overlap,
                       "incluir_tabelas": tabelas})
@@ -303,6 +325,84 @@ def resultado_job(job_id: str, formato: Literal["json", "jsonl"] = "json"):
                             filename=f"{Path(s['arquivo']).stem}.rumen.json")
     d = json.loads(caminho.read_text("utf-8"))
     return PlainTextResponse(ing.para_jsonl(d.get("chunks", [])), media_type="application/x-ndjson")
+
+
+# ══════════════════════════════════════════════════════════════
+# RAG: índice, /buscar e /perguntar
+# ══════════════════════════════════════════════════════════════
+
+class ConsultaBusca(BaseModel):
+    pergunta: str = Field(..., min_length=2)
+    k: int = Field(8, ge=1, le=50)
+    doc_ids: Optional[list[str]] = None
+    modo: Literal["hibrido", "semantico", "palavras"] = "hibrido"
+
+
+class ConsultaPergunta(BaseModel):
+    pergunta: str = Field(..., min_length=2)
+    k: int = Field(6, ge=1, le=20)
+    doc_ids: Optional[list[str]] = None
+    idioma: str = "português"
+
+
+def _com_indice(funcao):
+    idx = Indice()
+    try:
+        return funcao(idx)
+    except (ErroIndice, llm.ErroLLM) as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    finally:
+        idx.fechar()
+
+
+@app.get("/indice/documentos", tags=["RAG"])
+def indice_documentos():
+    """Documentos indexados."""
+    return _com_indice(lambda idx: {"documentos": idx.documentos()})
+
+
+@app.get("/indice/documentos/{doc_id}", tags=["RAG"])
+def indice_documento(doc_id: str):
+    """Metadados e resumo hierárquico de um documento indexado."""
+    d = _com_indice(lambda idx: idx.documento(doc_id))
+    if not d:
+        raise HTTPException(status_code=404, detail="Documento não indexado.")
+    return d
+
+
+@app.delete("/indice/documentos/{doc_id}", tags=["RAG"])
+def indice_remover(doc_id: str):
+    if not _com_indice(lambda idx: idx.remover(doc_id)):
+        raise HTTPException(status_code=404, detail="Documento não indexado.")
+    return {"removido": doc_id}
+
+
+@app.post("/indice/jobs/{job_id}", tags=["RAG"])
+def indice_de_job(job_id: str):
+    """Indexa o resultado de um job já concluído (ex.: criado com indexar=false)."""
+    s = ver_job(job_id)
+    if s.get("estado") != "concluido":
+        raise HTTPException(status_code=409, detail=f"Job em estado '{s.get('estado')}'.")
+    d = rag.carregar_documento(str(jobs.caminho_resultado(job_id)))
+    return _com_indice(lambda idx: idx.indexar(d))
+
+
+@app.post("/buscar", tags=["RAG"])
+async def buscar(consulta: ConsultaBusca):
+    """Busca híbrida: embeddings (bge-m3) + palavras (BM25), fundidas por RRF."""
+    def _f(idx):
+        return {"resultados": idx.buscar(consulta.pergunta, k=consulta.k,
+                                         doc_ids=consulta.doc_ids, modo=consulta.modo)}
+    return await run_in_threadpool(_com_indice, _f)
+
+
+@app.post("/perguntar", tags=["RAG"])
+async def perguntar(consulta: ConsultaPergunta):
+    """Responde com base nos documentos indexados, citando as fontes [n]."""
+    def _f(idx):
+        return rag.perguntar(consulta.pergunta, k=consulta.k, doc_ids=consulta.doc_ids,
+                             idioma=consulta.idioma, indice=idx)
+    return await run_in_threadpool(_com_indice, _f)
 
 
 # ══════════════════════════════════════════════════════════════
