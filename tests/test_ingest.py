@@ -57,7 +57,7 @@ def test_serializacao(pdf_com_secoes):
     doc = ingest.ingerir(str(pdf_com_secoes))
     chunks = ingest.gerar_chunks(doc)
     d = ingest.para_dict(doc, chunks)
-    assert d["schema"] == "lector.documento/v1"
+    assert d["schema"] == "rumen.documento/v1"
     json.dumps(d)  # precisa ser serializável
     linhas = ingest.para_jsonl(chunks).splitlines()
     assert len(linhas) == len(chunks)

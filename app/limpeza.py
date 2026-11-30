@@ -1,5 +1,5 @@
 """
-Lector — app/limpeza.py
+Rumen — app/limpeza.py
 ───────────────────────────────────────────────────────────────
 Limpeza determinística de texto extraído (sem LLM): barata, reprodutível
 e sem risco de "inventar" conteúdo.

@@ -16,7 +16,7 @@ def test_ingest_json(pdf_com_secoes):
                         data={"max_tokens": "300"})
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["schema"] == "lector.documento/v1"
+    assert d["schema"] == "rumen.documento/v1"
     assert d["total_chunks"] == len(d["chunks"]) > 0
 
 

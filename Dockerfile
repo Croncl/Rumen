@@ -1,5 +1,5 @@
 # ─── Estágio 1: builder ─────────────────────────────────────
-# Lector
+# Rumen
 FROM python:3.11-slim AS builder
 
 WORKDIR /build
@@ -16,8 +16,8 @@ RUN pip install --upgrade pip \
 # ─── Estágio 2: runtime ──────────────────────────────────────
 FROM python:3.11-slim AS runtime
 
-LABEL maintainer="lector"
-LABEL description="Lector — leitor local de PDFs e Jupyter Notebooks"
+LABEL maintainer="rumen"
+LABEL description="Rumen — ingestão de documentos para LLMs e RAG"
 
 WORKDIR /app
 
@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /install /usr/local
 
 # Baixa o vocabulário do tiktoken no build (em runtime o container pode estar
-# sem internet). Se falhar, o Lector usa a estimativa chars/4 como fallback.
+# sem internet). Se falhar, o Rumen usa a estimativa chars/4 como fallback.
 ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
 RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
     || echo "AVISO: tiktoken indisponivel no build; usando fallback chars/4"

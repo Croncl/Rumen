@@ -1,5 +1,5 @@
 """
-Lector — app/enriquecer.py
+Rumen — app/enriquecer.py
 ───────────────────────────────────────────────────────────────
 Pipeline com LLMs locais (Ollama), em etapas opcionais:
 

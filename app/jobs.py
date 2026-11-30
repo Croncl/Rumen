@@ -1,9 +1,9 @@
 """
-Lector — app/jobs.py
+Rumen — app/jobs.py
 ───────────────────────────────────────────────────────────────
 Tarefas em segundo plano para processamentos longos (LLM, OCR de livros).
 
-O estado fica em arquivos (LECTOR_DATA_DIR/jobs/<id>/), então funciona com
+O estado fica em arquivos (RUMEN_DATA_DIR/jobs/<id>/), então funciona com
 vários workers do uvicorn e sobrevive a reinícios (jobs em andamento num
 reinício ficam marcados como "interrompido").
 Um único executor por processo: o gargalo é o Ollama, paralelizar não ajuda.
@@ -22,8 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
-DATA_DIR = Path(os.getenv("LECTOR_DATA_DIR", str(Path.home() / ".local" / "share" / "lector")))
-_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lector-job")
+DATA_DIR = Path(os.getenv("RUMEN_DATA_DIR", str(Path.home() / ".local" / "share" / "rumen")))
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rumen-job")
 _lock = threading.Lock()
 _PID = os.getpid()
 

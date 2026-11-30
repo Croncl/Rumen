@@ -1,8 +1,8 @@
-# 📖 Lector
+# 🐄 Rumen
 
-> *lector* (latim) — aquele que lê, o leitor.
+> *rumen* (latim) — o primeiro estômago dos ruminantes, onde o alimento é digerido em etapas.
 
-Lector é um leitor local de documentos que extrai e estrutura conteúdo de **PDFs**, **Jupyter Notebooks (.ipynb)** e imagens, gerando saídas prontas para consumo por LLMs (Claude, GPT, etc.) ou visualização em HTML dark-theme. Também expõe uma **API REST** via FastAPI.
+Rumen engole documentos e os digere em etapas: extrai e estrutura conteúdo de **PDFs**, **Jupyter Notebooks (.ipynb)** e imagens, gerando saídas prontas para consumo por LLMs (Claude, GPT, etc.) ou visualização em HTML dark-theme. Também expõe uma **API REST** via FastAPI.
 
 ---
 
@@ -124,7 +124,7 @@ A interface Web está disponível em `http://localhost:8000/`.
 ## 🔌 Ingestão para RAG / outras aplicações
 
 `POST /ingest` (API) e `--modo jsonl` (CLI) são a porta de entrada única: qualquer PDF,
-`.ipynb` ou imagem vira um documento no formato estável **`lector.documento/v1`**,
+`.ipynb` ou imagem vira um documento no formato estável **`rumen.documento/v1`**,
 com chunks prontos para embeddings, agentes ou análises.
 
 ```bash
@@ -162,7 +162,7 @@ Como os blocos são montados:
 - **Tabelas** viram chunks próprios em Markdown. **Figuras** ficam referenciadas por id (o base64 só sai com `imagens_base64=true`).
 - O campo `contexto` serve para ser prefixado ao texto antes de gerar o embedding.
 
-O tamanho máximo de upload é configurável com `LECTOR_MAX_UPLOAD_MB` (padrão: 200).
+O tamanho máximo de upload é configurável com `RUMEN_MAX_UPLOAD_MB` (padrão: 200).
 
 ## 🤖 Enriquecimento com LLMs locais (Ollama)
 
@@ -183,14 +183,14 @@ python -m app.extractor livro.pdf --modo jsonl --enriquecer --embeddings
 # API (em segundo plano — pode levar de minutos a mais de uma hora em CPU)
 curl -F "arquivo=@livro.pdf" -F "descrever_figuras=true" http://localhost:8000/jobs
 curl http://localhost:8000/jobs/<id>                    # progresso
-curl http://localhost:8000/jobs/<id>/resultado -o livro.lector.json
+curl http://localhost:8000/jobs/<id>/resultado -o livro.rumen.json
 curl "http://localhost:8000/jobs/<id>/resultado?formato=jsonl" -o livro.jsonl
 curl http://localhost:8000/llm/status                   # Ollama e modelos instalados
 ```
 
 - Todas as respostas passam por **cache em SQLite**, com chave por modelo, versão do prompt e entrada. Reprocessar o mesmo arquivo é quase instantâneo.
 - O processamento para após 3 falhas seguidas (Ollama fora do ar, por exemplo) e verifica os modelos **antes** de começar.
-- Os modelos são configuráveis por variável de ambiente: `OLLAMA_URL`, `LECTOR_MODELO_TEXTO`, `LECTOR_MODELO_RESUMO`, `LECTOR_MODELO_VISAO`, `LECTOR_MODELO_EMBED`, `LECTOR_CACHE`, `LECTOR_DATA_DIR`.
+- Os modelos são configuráveis por variável de ambiente: `OLLAMA_URL`, `RUMEN_MODELO_TEXTO`, `RUMEN_MODELO_RESUMO`, `RUMEN_MODELO_VISAO`, `RUMEN_MODELO_EMBED`, `RUMEN_CACHE`, `RUMEN_DATA_DIR`.
 - **Docker:** o container acessa o Ollama do host via `host.docker.internal`. No Linux, o Ollama precisa escutar fora do localhost (`OLLAMA_HOST=0.0.0.0` no serviço do Ollama).
 
 ### Testes
@@ -299,11 +299,11 @@ curl -F "arquivo=@notebook.ipynb" \
 ## CHANGELOG
 
 As mudanças recentes estão registradas em `CHANGELOG.md`.
-# 📖 Lector
+# 🐄 Rumen
 
-> *lector* (latim) — aquele que lê, o leitor.
+> *rumen* (latim) — o primeiro estômago dos ruminantes, onde o alimento é digerido em etapas.
 
-Leitor local de documentos. Extrai e estrutura o conteúdo de arquivos **PDF** e **Jupyter Notebooks (`.ipynb`)** sem depender de nenhuma nuvem, gerando saídas prontas para consumo por LLMs (Claude, GPT, etc.) ou visualização em HTML dark-theme. Serve também como **API REST** via FastAPI.
+Rumen engole documentos e os digere em etapas. Extrai e estrutura o conteúdo de arquivos **PDF** e **Jupyter Notebooks (`.ipynb`)** sem depender de nenhuma nuvem, gerando saídas prontas para consumo por LLMs (Claude, GPT, etc.) ou visualização em HTML dark-theme. Serve também como **API REST** via FastAPI.
 
 ---
 

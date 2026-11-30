@@ -1,7 +1,7 @@
 """
-Lector — API Web (app/main.py)
+Rumen — API Web (app/main.py)
 ────────────────────────────────────────────────
-Expõe todas as capacidades do Lector via HTTP.
+Expõe todas as capacidades do Rumen via HTTP.
 
 Endpoints:
   POST /ingest        → documento normalizado + chunks para RAG (json / jsonl)
@@ -45,20 +45,20 @@ from app import enriquecer as enr
 from app.chunking import dividir
 
 STATIC_DIR = Path(__file__).parent / "static"
-MAX_UPLOAD_MB = int(os.getenv("LECTOR_MAX_UPLOAD_MB", "200"))
+MAX_UPLOAD_MB = int(os.getenv("RUMEN_MAX_UPLOAD_MB", "200"))
 
 # ──────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="Lector",
+    title="Rumen",
     description=(
-        "**Lector** — leitor local de documentos.\n\n"
+        "**Rumen** — engole documentos e os digere em etapas para LLMs e RAG.\n\n"
         "Extrai texto, figuras, tabelas e headings de arquivos **PDF** e "
         "**Jupyter Notebooks** (.ipynb). Gera saídas em TXT, JSON, blocos "
         "para LLMs (Claude, GPT) ou HTML dark-theme completo, sem depender de nenhuma nuvem."
     ),
     version="2.0.0",
-    contact={"name": "Lector", "url": "https://github.com/"},
+    contact={"name": "Rumen", "url": "https://github.com/"},
     license_info={"name": "MIT"},
 )
 
@@ -124,8 +124,8 @@ def _parse_paginas(paginas_str: Optional[str]) -> Optional[list]:
 
 @app.get("/health", tags=["Sistema"])
 def health():
-    """Verifica se a API Lector está funcionando."""
-    return {"status": "ok", "projeto": "Lector", "version": "2.0.0"}
+    """Verifica se a API Rumen está funcionando."""
+    return {"status": "ok", "projeto": "Rumen", "version": "2.0.0"}
 
 
 # ══════════════════════════════════════════════════════════════
@@ -185,7 +185,7 @@ async def ingest(
     """
     Porta de entrada para outras aplicações (RAG, agentes, análises).
 
-    Devolve um documento no formato estável `lector.documento/v1`:
+    Devolve um documento no formato estável `rumen.documento/v1`:
     metadados, headings, figuras, tabelas e **chunks** com `id`, `paginas`,
     `secao` e `contexto`, prontos para gerar embeddings.
 
@@ -300,7 +300,7 @@ def resultado_job(job_id: str, formato: Literal["json", "jsonl"] = "json"):
     caminho = jobs.caminho_resultado(job_id)
     if formato == "json":
         return FileResponse(caminho, media_type="application/json",
-                            filename=f"{Path(s['arquivo']).stem}.lector.json")
+                            filename=f"{Path(s['arquivo']).stem}.rumen.json")
     d = json.loads(caminho.read_text("utf-8"))
     return PlainTextResponse(ing.para_jsonl(d.get("chunks", [])), media_type="application/x-ndjson")
 

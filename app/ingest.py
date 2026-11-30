@@ -1,8 +1,8 @@
 """
-Lector — app/ingest.py
+Rumen — app/ingest.py
 ───────────────────────────────────────────────────────────────
 Porta de entrada única: qualquer arquivo suportado (PDF, .ipynb, imagem)
-vira um `Documento` com um formato estável (`lector.documento/v1`),
+vira um `Documento` com um formato estável (`rumen.documento/v1`),
 que pode ser:
   • fatiado em chunks para RAG / embeddings      → gerar_chunks()
   • serializado em JSON ou JSONL                  → para_dict() / para_jsonl()
@@ -26,7 +26,7 @@ from app import extractor as ext
 from app.chunking import contar_tokens, dividir, nome_tokenizador
 from app.limpeza import limpar_caracteres
 
-SCHEMA = "lector.documento/v1"
+SCHEMA = "rumen.documento/v1"
 
 EXT_IMAGEM = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
 

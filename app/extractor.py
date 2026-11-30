@@ -1,5 +1,5 @@
 """
-Lector — app/extractor.py  v2.2
+Rumen — app/extractor.py  v2.2
 ───────────────────────────────────────────────────────────────
 Motor de extração local para PDFs e Jupyter Notebooks (.ipynb).
 Usado diretamente via CLI ou importado pela API FastAPI (app/main.py).

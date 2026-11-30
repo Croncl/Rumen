@@ -1,5 +1,5 @@
 """
-Lector — app/chunking.py
+Rumen — app/chunking.py
 ───────────────────────────────────────────────────────────────
 Divide um documento em blocos ("chunks") prontos para LLMs e RAG.
 

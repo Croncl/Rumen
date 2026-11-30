@@ -1,15 +1,15 @@
 """
-Lector — app/llm.py
+Rumen — app/llm.py
 ───────────────────────────────────────────────────────────────
 Cliente mínimo do Ollama (sem dependências extras) + cache em SQLite.
 
 Configuração por variáveis de ambiente:
   OLLAMA_URL              http://localhost:11434
-  LECTOR_MODELO_TEXTO     qwen3.5:4b            (enriquecimento por chunk)
-  LECTOR_MODELO_RESUMO    qwen3.5:9b-mtp-q8_0   (resumos de seção/capítulo/documento)
-  LECTOR_MODELO_VISAO     gemma4:12b            (descrição de figuras)
-  LECTOR_MODELO_EMBED     bge-m3:latest         (embeddings)
-  LECTOR_CACHE            ~/.cache/lector/llm.sqlite
+  RUMEN_MODELO_TEXTO     qwen3.5:4b            (enriquecimento por chunk)
+  RUMEN_MODELO_RESUMO    qwen3.5:9b-mtp-q8_0   (resumos de seção/capítulo/documento)
+  RUMEN_MODELO_VISAO     gemma4:12b            (descrição de figuras)
+  RUMEN_MODELO_EMBED     bge-m3:latest         (embeddings)
+  RUMEN_CACHE            ~/.cache/rumen/llm.sqlite
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ from pathlib import Path
 from typing import Optional
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/")
-MODELO_TEXTO = os.getenv("LECTOR_MODELO_TEXTO", "qwen3.5:4b")
-MODELO_RESUMO = os.getenv("LECTOR_MODELO_RESUMO", "qwen3.5:9b-mtp-q8_0")
-MODELO_VISAO = os.getenv("LECTOR_MODELO_VISAO", "gemma4:12b")
-MODELO_EMBED = os.getenv("LECTOR_MODELO_EMBED", "bge-m3:latest")
-TIMEOUT = int(os.getenv("LECTOR_LLM_TIMEOUT", "900"))
+MODELO_TEXTO = os.getenv("RUMEN_MODELO_TEXTO", "qwen3.5:4b")
+MODELO_RESUMO = os.getenv("RUMEN_MODELO_RESUMO", "qwen3.5:9b-mtp-q8_0")
+MODELO_VISAO = os.getenv("RUMEN_MODELO_VISAO", "gemma4:12b")
+MODELO_EMBED = os.getenv("RUMEN_MODELO_EMBED", "bge-m3:latest")
+TIMEOUT = int(os.getenv("RUMEN_LLM_TIMEOUT", "900"))
 
 
 class ErroLLM(RuntimeError):
@@ -43,7 +43,7 @@ class ErroLLM(RuntimeError):
 class Cache:
     def __init__(self, caminho: Optional[str] = None):
         caminho = caminho or os.getenv(
-            "LECTOR_CACHE", str(Path.home() / ".cache" / "lector" / "llm.sqlite"))
+            "RUMEN_CACHE", str(Path.home() / ".cache" / "rumen" / "llm.sqlite"))
         self.caminho = caminho
         self._lock = threading.Lock()
         if caminho != ":memory:":

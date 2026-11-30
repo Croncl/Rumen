@@ -3,24 +3,24 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: lector
+    container_name: rumen
     ports:
       - "8000:8000"
     environment:
       - PYTHONUNBUFFERED=1
       # Ollama rodando na máquina host (fora do container)
       - OLLAMA_URL=http://host.docker.internal:11434
-      - LECTOR_MODELO_TEXTO=qwen3.5:4b
-      - LECTOR_MODELO_RESUMO=qwen3.5:9b-mtp-q8_0
-      - LECTOR_MODELO_VISAO=gemma4:12b
-      - LECTOR_MODELO_EMBED=bge-m3:latest
-      - LECTOR_CACHE=/data/cache/llm.sqlite
-      - LECTOR_DATA_DIR=/data
+      - RUMEN_MODELO_TEXTO=qwen3.5:4b
+      - RUMEN_MODELO_RESUMO=qwen3.5:9b-mtp-q8_0
+      - RUMEN_MODELO_VISAO=gemma4:12b
+      - RUMEN_MODELO_EMBED=bge-m3:latest
+      - RUMEN_CACHE=/data/cache/llm.sqlite
+      - RUMEN_DATA_DIR=/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Cache de LLM e resultados dos jobs persistem entre reinícios
     volumes:
-      - lector-data:/data
+      - rumen-data:/data
     # Limites de recursos (ajuste conforme a máquina)
     deploy:
       resources:
@@ -40,4 +40,4 @@ services:
       start_period: 15s
 
 volumes:
-  lector-data:
+  rumen-data:
