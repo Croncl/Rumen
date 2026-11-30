@@ -4,6 +4,10 @@ Lector — API Web (app/main.py)
 Expõe todas as capacidades do Lector via HTTP.
 
 Endpoints:
+  POST /ingest        → documento normalizado + chunks para RAG (json / jsonl)
+  POST /jobs          → ingestão + LLM em segundo plano (figuras, resumo, embeddings)
+  GET  /jobs/{id}     → progresso do job; /jobs/{id}/resultado → resultado
+  GET  /llm/status    → Ollama e modelos configurados
   POST /extract       → txt / json / blocos
   POST /html          → HTML dark-theme completo
   POST /diagnostico   → relatório do arquivo
@@ -18,6 +22,7 @@ Uso:
 """
 
 import io
+import os
 import json
 import zipfile
 import tempfile
@@ -29,9 +34,18 @@ from fastapi import FastAPI, File, UploadFile, Form, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, PlainTextResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 
 # ── Importa toda a lógica do extrator ─────────────────────────
 from app import extractor as ext
+from app import ingest as ing
+from app import jobs
+from app import llm
+from app import enriquecer as enr
+from app.chunking import dividir
+
+STATIC_DIR = Path(__file__).parent / "static"
+MAX_UPLOAD_MB = int(os.getenv("LECTOR_MAX_UPLOAD_MB", "200"))
 
 # ──────────────────────────────────────────────────────────────
 
@@ -55,11 +69,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/", tags=["UI"], response_class=HTMLResponse)
 async def serve_ui():
-    return FileResponse("app/static/index.html")
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -74,12 +88,21 @@ def _detect_image(filename: str) -> bool:
 
 
 async def _save_upload(upload: UploadFile) -> Path:
-    """Salva o upload em arquivo temporário e retorna o Path."""
-    suffix = Path(upload.filename).suffix
+    """Salva o upload em arquivo temporário (em pedaços, com limite de tamanho)."""
+    suffix = Path(upload.filename or "").suffix
+    limite = MAX_UPLOAD_MB * 1024 * 1024
+    total = 0
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        content = await upload.read()
-        tmp.write(content)
-        return Path(tmp.name)
+        caminho = Path(tmp.name)
+        while bloco := await upload.read(1 << 20):
+            total += len(bloco)
+            if total > limite:
+                tmp.close()
+                caminho.unlink(missing_ok=True)
+                raise HTTPException(status_code=413,
+                                    detail=f"Arquivo maior que {MAX_UPLOAD_MB} MB.")
+            tmp.write(bloco)
+    return caminho
 
 
 def _parse_paginas(paginas_str: Optional[str]) -> Optional[list]:
@@ -142,6 +165,147 @@ async def diagnostico(
 
 
 # ══════════════════════════════════════════════════════════════
+# POST /ingest
+# ══════════════════════════════════════════════════════════════
+
+@app.post("/ingest", tags=["Ingestão"])
+async def ingest(
+    arquivo: UploadFile = File(..., description="Arquivo PDF, .ipynb ou imagem"),
+    formato: Literal["json", "jsonl"] = Form("json"),
+    paginas: Optional[str] = Form(None, description="Ex: '1-30' ou '1,5,10-20'"),
+    metodo: Literal["auto", "texto", "ocr"] = Form("auto"),
+    max_tokens: int = Form(800, ge=50, le=32000, description="Tokens máximos por chunk"),
+    overlap: int = Form(100, ge=0, description="Tokens repetidos entre chunks da mesma seção"),
+    tabelas: bool = Form(True, description="Inclui tabelas como chunks em Markdown"),
+    tabelas_ocr: bool = Form(False),
+    ocr_figuras: bool = Form(False),
+    imagens_base64: bool = Form(False, description="Inclui o base64 das figuras no JSON"),
+    incluir_paginas: bool = Form(False, description="Inclui o texto bruto por página"),
+):
+    """
+    Porta de entrada para outras aplicações (RAG, agentes, análises).
+
+    Devolve um documento no formato estável `lector.documento/v1`:
+    metadados, headings, figuras, tabelas e **chunks** com `id`, `paginas`,
+    `secao` e `contexto`, prontos para gerar embeddings.
+
+    - **json** → documento completo com `chunks`
+    - **jsonl** → um chunk por linha (`application/x-ndjson`)
+    """
+    tmp = await _save_upload(arquivo)
+    try:
+        pags = _parse_paginas(paginas)
+
+        def _processar():
+            doc = ing.ingerir(str(tmp), nome=arquivo.filename, paginas=pags, metodo=metodo,
+                              tabelas=tabelas, tabelas_ocr=tabelas_ocr, ocr_figuras=ocr_figuras)
+            return doc, ing.gerar_chunks(doc, max_tokens=max_tokens, overlap_tokens=overlap,
+                                         incluir_tabelas=tabelas)
+
+        try:
+            doc, chunks = await run_in_threadpool(_processar)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+
+        if formato == "jsonl":
+            return PlainTextResponse(ing.para_jsonl(chunks), media_type="application/x-ndjson")
+        return JSONResponse(ing.para_dict(doc, chunks, incluir_base64=imagens_base64,
+                                          incluir_paginas=incluir_paginas))
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+# ══════════════════════════════════════════════════════════════
+# LLM: /llm/status e /jobs
+# ══════════════════════════════════════════════════════════════
+
+@app.get("/llm/status", tags=["LLM"])
+def llm_status():
+    """Verifica o Ollama e se os modelos configurados estão instalados."""
+    config = {"texto": llm.MODELO_TEXTO, "resumo": llm.MODELO_RESUMO,
+              "visao": llm.MODELO_VISAO, "embedding": llm.MODELO_EMBED}
+    try:
+        disponiveis = set(llm.modelos_disponiveis())
+    except llm.ErroLLM as e:
+        return JSONResponse({"ollama": llm.OLLAMA_URL, "online": False, "erro": str(e),
+                             "modelos": config}, status_code=503)
+    return {"ollama": llm.OLLAMA_URL, "online": True,
+            "modelos": {k: {"nome": m, "instalado": m in disponiveis or f"{m}:latest" in disponiveis}
+                        for k, m in config.items()}}
+
+
+@app.post("/jobs", tags=["LLM"], status_code=202)
+async def criar_job(
+    arquivo: UploadFile = File(..., description="Arquivo PDF, .ipynb ou imagem"),
+    paginas: Optional[str] = Form(None),
+    metodo: Literal["auto", "texto", "ocr"] = Form("auto"),
+    max_tokens: int = Form(800, ge=50, le=32000),
+    overlap: int = Form(100, ge=0),
+    tabelas: bool = Form(True),
+    descrever_figuras: bool = Form(False, description="Modelo de visão descreve as figuras"),
+    enriquecer: bool = Form(True, description="Resumo, palavras-chave e perguntas por chunk"),
+    resumo: bool = Form(True, description="Resumo hierárquico (seções → capítulos → documento)"),
+    embeddings: bool = Form(True, description="Embeddings (bge-m3) de cada chunk"),
+    idioma: str = Form("português", description="Idioma das descrições e resumos"),
+):
+    """
+    Inicia o processamento completo em segundo plano e devolve o `id` do job.
+    Acompanhe em `GET /jobs/{id}` e baixe em `GET /jobs/{id}/resultado`.
+    """
+    etapas = enr.Etapas(descrever_figuras=descrever_figuras, enriquecer=enriquecer,
+                        resumo=resumo, embeddings=embeddings)
+    pags = _parse_paginas(paginas)
+    if etapas.alguma():
+        try:
+            await run_in_threadpool(llm.verificar_modelos, *{
+                m for ok, m in [(etapas.descrever_figuras, llm.MODELO_VISAO),
+                                (etapas.enriquecer, llm.MODELO_TEXTO),
+                                (etapas.resumo, llm.MODELO_RESUMO),
+                                (etapas.embeddings, llm.MODELO_EMBED)] if ok})
+        except llm.ErroLLM as e:
+            raise HTTPException(status_code=503, detail=str(e))
+
+    tmp = await _save_upload(arquivo)
+    try:
+        ing.detectar_tipo(str(tmp), arquivo.filename)
+    except ValueError as e:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=str(e))
+
+    job_id = jobs.criar(
+        tmp, arquivo.filename or "arquivo", enr.executar, etapas=etapas, idioma=idioma,
+        ingest_kwargs={"paginas": pags, "metodo": metodo, "tabelas": tabelas},
+        chunk_kwargs={"max_tokens": max_tokens, "overlap_tokens": overlap,
+                      "incluir_tabelas": tabelas})
+    return {"id": job_id, "status": f"/jobs/{job_id}", "resultado": f"/jobs/{job_id}/resultado"}
+
+
+@app.get("/jobs/{job_id}", tags=["LLM"])
+def ver_job(job_id: str):
+    try:
+        s = jobs.status(job_id)
+    except ValueError:
+        s = None
+    if not s:
+        raise HTTPException(status_code=404, detail="Job não encontrado.")
+    return {k: v for k, v in s.items() if k != "pid"}
+
+
+@app.get("/jobs/{job_id}/resultado", tags=["LLM"])
+def resultado_job(job_id: str, formato: Literal["json", "jsonl"] = "json"):
+    """Documento completo (json) ou um chunk por linha (jsonl), com enriquecimento e embedding."""
+    s = ver_job(job_id)
+    if s.get("estado") != "concluido":
+        raise HTTPException(status_code=409, detail=f"Job em estado '{s.get('estado')}'.")
+    caminho = jobs.caminho_resultado(job_id)
+    if formato == "json":
+        return FileResponse(caminho, media_type="application/json",
+                            filename=f"{Path(s['arquivo']).stem}.lector.json")
+    d = json.loads(caminho.read_text("utf-8"))
+    return PlainTextResponse(ing.para_jsonl(d.get("chunks", [])), media_type="application/x-ndjson")
+
+
+# ══════════════════════════════════════════════════════════════
 # POST /extract
 # ══════════════════════════════════════════════════════════════
 
@@ -151,7 +315,8 @@ async def extract(
     modo: Literal["txt", "json", "blocos"] = Form("blocos"),
     paginas: Optional[str] = Form(None, description="Ex: '1-30' ou '1,5,10-20'"),
     metodo: Literal["auto", "texto", "visual", "ocr"] = Form("auto"),
-    tokens: int = Form(3000, description="Tokens por bloco (modo blocos)"),
+    tokens: int = Form(3000, ge=50, description="Tokens por bloco (modo blocos)"),
+    overlap: int = Form(0, ge=0, description="Tokens repetidos entre blocos da mesma seção"),
 ):
     """
     Extrai o conteúdo do arquivo.
@@ -202,9 +367,9 @@ async def extract(
                     texto = f"[Erro ao processar OCR da imagem: {e}]"
                 return PlainTextResponse(f"=== IMAGEM: {arquivo.filename} ===\n\n{texto}")
 
-        figs = []
+        figs, heads = [], []
         if is_ipynb:
-            resultado, figs, _, _ = ext.extrair_dados_ipynb(str(tmp))
+            resultado, figs, heads, _ = ext.extrair_dados_ipynb(str(tmp))
         else:
             diag = ext.diagnosticar(str(tmp))
             metodo_real = metodo if metodo != "auto" else diag["metodo_recomendado"]
@@ -239,33 +404,27 @@ async def extract(
                     "base64": f["base64"]
                 })
 
-            chars = tokens * 4
-            blocos, atual, pags_bloco, imgs_bloco = [], "", [], []
-            for pag, texto in sorted(resultado.items()):
-                if not texto:
-                    continue
-                frag = f"\n[{'Célula' if is_ipynb else 'Página'} {pag}]\n{texto}\n"
-                imgs_da_pag = figs_por_pag.get(pag, [])
+            if not is_ipynb:
+                heads = ext.extrair_headings(str(tmp))
+            rotulo = "Célula" if is_ipynb else "Página"
+            chunks = dividir(resultado, heads, max_tokens=tokens, overlap_tokens=overlap,
+                             rotulo_pagina=lambda p: f"[{rotulo} {p}]",
+                             prosa=not is_ipynb)
 
-                if len(atual) + len(frag) > chars and atual:
-                    blocos.append({
-                        "bloco": len(blocos) + 1,
-                        "paginas": pags_bloco[:],
-                        "conteudo": atual.strip(),
-                        "imagens": imgs_bloco[:]
-                    })
-                    atual, pags_bloco, imgs_bloco = "", [], []
-                
-                atual += frag
-                pags_bloco.append(pag)
-                imgs_bloco.extend(imgs_da_pag)
-                
-            if atual or imgs_bloco:
+            blocos, usadas = [], set()
+            for c in chunks:
+                imgs = []
+                for p in c.paginas:
+                    if p not in usadas:
+                        imgs.extend(figs_por_pag.get(p, []))
+                        usadas.add(p)
                 blocos.append({
-                    "bloco": len(blocos) + 1,
-                    "paginas": pags_bloco,
-                    "conteudo": atual.strip(),
-                    "imagens": imgs_bloco
+                    "bloco": c.indice,
+                    "paginas": c.paginas,
+                    "secao": c.secao,
+                    "tokens": c.tokens,
+                    "conteudo": c.texto,
+                    "imagens": imgs,
                 })
             return JSONResponse({
                 "arquivo": arquivo.filename,

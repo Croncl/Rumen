@@ -1,11 +1,12 @@
 """
-Lector — app/extractor.py  v2.0
+Lector — app/extractor.py  v2.2
 ───────────────────────────────────────────────────────────────
 Motor de extração local para PDFs e Jupyter Notebooks (.ipynb).
 Usado diretamente via CLI ou importado pela API FastAPI (app/main.py).
 
 CAPACIDADES:
   ✅ Extração de texto (PyMuPDF / pdftotext)
+  ✅ Fallback automático para OCR quando encoding está corrompido
   ✅ Extração de imagens/figuras embutidas no PDF (base64 → inline no HTML)
   ✅ Suporte a Jupyter Notebooks (.ipynb) — markdown, código e outputs
   ✅ Detecção de legendas próximas às figuras
@@ -47,6 +48,88 @@ if sys.platform == "win32":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
+
+# ══════════════════════════════════════════════════════════════
+# 0. VALIDAÇÃO DE TEXTO (NOVO - CRÍTICO)
+# ══════════════════════════════════════════════════════════════
+
+def eh_texto_valido(texto: str, min_caracteres: int = 30) -> bool:
+    """
+    Detecta se o texto extraído é legível ou se está corrompido
+    (encoding/fonte errada — típico de PDFs do Portal da Transparência).
+    
+    Retorna True se o texto parece legível, False se parece lixo.
+    """
+    if not texto:
+        return False
+    
+    # Remove espaços em branco
+    limpo = re.sub(r'\s+', '', texto)
+    if len(limpo) < min_caracteres:
+        return False
+    
+    # Conta caracteres válidos (letras, números, pontuação, acentos latinos)
+    chars_validos = 0
+    for c in limpo:
+        code = ord(c)
+        # Letras ASCII, números, pontuação comum
+        if 32 <= code <= 126:
+            chars_validos += 1
+        # Letras acentuadas latinas (Português, Espanhol, etc.)
+        elif 192 <= code <= 255 and code not in [215, 247]:
+            chars_validos += 1
+        # Caracteres Unicode comuns (citações, travessões, elipse, etc.)
+        elif 0x2000 <= code <= 0x206F:
+            chars_validos += 1
+        # Símbolos monetários e outros comuns
+        elif c in "€£¥¢₹₽₩₪₱₦₵₡₲₴₸₺₼₽₾₿":
+            chars_validos += 1
+    
+    proporcao = chars_validos / len(limpo)
+    
+    # Se menos de 75% dos caracteres são válidos, provavelmente é lixo
+    return proporcao >= 0.75
+
+
+def validar_resultado_texto(resultado: dict) -> tuple:
+    """
+    Valida o dicionário de texto extraído.
+    Retorna (eh_valido, proporcao_media, paginas_validas).
+    """
+    if not resultado:
+        return False, 0.0, 0
+    
+    textos_validos = 0
+    total_proporcao = 0.0
+    total_paginas = 0
+    
+    for pag, texto in resultado.items():
+        if not texto or len(texto.strip()) < 10:
+            continue
+        total_paginas += 1
+        
+        limpo = re.sub(r'\s+', '', texto)
+        if len(limpo) < 10:
+            continue
+        
+        chars_validos = sum(1 for c in limpo if (
+            32 <= ord(c) <= 126 or 
+            (192 <= ord(c) <= 255 and ord(c) not in [215, 247]) or
+            0x2000 <= ord(c) <= 0x206F
+        ))
+        proporcao = chars_validos / len(limpo)
+        total_proporcao += proporcao
+        
+        if proporcao >= 0.75:
+            textos_validos += 1
+    
+    if total_paginas == 0:
+        return False, 0.0, 0
+    
+    media = total_proporcao / total_paginas
+    return media >= 0.75, media, textos_validos
+
+
 # ══════════════════════════════════════════════════════════════
 # 1. DIAGNÓSTICO
 # ══════════════════════════════════════════════════════════════
@@ -72,23 +155,34 @@ def diagnosticar(pdf_path: str) -> dict:
         info["metadados"] = {k: v for k, v in doc.metadata.items() if v}
 
         amostras = []
-        for i in range(min(3, len(doc))):
+        for i in range(min(5, len(doc))):
             texto = doc[i].get_text().strip()
             amostras.append(texto)
             if doc[i].get_images(full=True):
                 info["tem_imagens"] = True
 
         texto_total = " ".join(amostras)
-        chars_ok = sum(1 for c in texto_total if c.isprintable() and ord(c) > 31)
-        total = max(len(texto_total), 1)
+        
+        # Remove espaços para contar apenas caracteres reais
+        texto_limpo = re.sub(r'\s+', '', texto_total)
+        total = max(len(texto_limpo), 1)
+        
+        # Valida se o texto é legível
+        texto_eh_valido = eh_texto_valido(texto_total, min_caracteres=20)
 
-        if total < 50:
+        if total < 20:
+            # Realmente não tem texto nenhum (scan puro sem OCR)
             info["parece_scan"] = True
             info["metodo_recomendado"] = "ocr"
-        elif chars_ok / total < 0.5:
+        elif not texto_eh_valido:
+            # Tem texto, mas está corrompido (encoding/fonte errada)
             info["fontes_ok"] = False
-            info["metodo_recomendado"] = "visual"
+            info["texto_extraivel"] = False
+            info["metodo_recomendado"] = "ocr"  # Força OCR
+            print("   ⚠️  DETECTADO: Texto com encoding corrompido (fontes customizadas)")
+            print("   💡 Usando OCR para extração confiável")
         else:
+            # Texto legível
             info["texto_extraivel"] = True
             info["metodo_recomendado"] = "texto"
             
@@ -166,6 +260,73 @@ def extrair_texto_pdftotext(pdf_path: str, paginas: list = None) -> dict:
         except FileNotFoundError:
             print("⚠️  pdftotext não encontrado. Instale o poppler.")
     return resultado
+
+
+def extrair_texto_ocr(pdf_path: str, paginas: list = None, dpi: int = 300) -> dict:
+    """Extrai texto via OCR usando pytesseract."""
+    try:
+        import pytesseract
+        from PIL import Image
+    except ImportError:
+        print("⚠️  pytesseract necessário: pip install pytesseract pillow")
+        return {}
+
+    resultado = {}
+    imgs = rasterizar_paginas(pdf_path, paginas=paginas, dpi=dpi)
+    
+    for img_path in imgs:
+        # o nome do arquivo carrega o número real da página (pagina_0012.png)
+        num = int(re.search(r"pagina_(\d+)", os.path.basename(img_path)).group(1))
+        try:
+            with Image.open(img_path) as img:
+                texto = pytesseract.image_to_string(img, lang="por+eng").strip()
+            resultado[num] = texto
+        except Exception as e:
+            resultado[num] = f"[ERRO OCR: {e}]"
+    
+    return resultado
+
+
+def extrair_texto_com_fallback(pdf_path: str, paginas: list = None, dpi: int = 300) -> tuple:
+    """
+    Extrai texto com fallback automático em cascata:
+    1. Tenta PyMuPDF
+    2. Se for lixo, tenta pdftotext
+    3. Se ainda for lixo, faz OCR
+    
+    Retorna (resultado, metodo_usado).
+    """
+    print("\n🔍 Tentando extração com PyMuPDF...")
+    resultado = extrair_texto_pymupdf(pdf_path, paginas)
+    valido, proporcao, pags_ok = validar_resultado_texto(resultado)
+    
+    if valido:
+        print(f"   ✅ PyMuPDF funcionou! ({proporcao*100:.1f}% caracteres válidos)")
+        return resultado, "texto"
+    
+    print(f"   ⚠️  PyMuPDF retornou texto corrompido ({proporcao*100:.1f}% válido)")
+    print("🔍 Tentando pdftotext (poppler)...")
+    
+    resultado = extrair_texto_pdftotext(pdf_path, paginas)
+    valido, proporcao, pags_ok = validar_resultado_texto(resultado)
+    
+    if valido:
+        print(f"   ✅ pdftotext funcionou! ({proporcao*100:.1f}% caracteres válidos)")
+        return resultado, "pdftotext"
+    
+    print(f"   ⚠️  pdftotext também retornou texto corrompido ({proporcao*100:.1f}% válido)")
+    print("🔍 Usando OCR (pytesseract) — isso pode demorar um pouco...")
+    
+    resultado = extrair_texto_ocr(pdf_path, paginas, dpi=dpi)
+    valido, proporcao, pags_ok = validar_resultado_texto(resultado)
+    
+    if valido:
+        print(f"   ✅ OCR funcionou! ({proporcao*100:.1f}% caracteres válidos)")
+        return resultado, "ocr"
+    
+    print(f"   ⚠️  OCR também não conseguiu texto legível ({proporcao*100:.1f}% válido)")
+    print("   💡 O PDF pode ser uma imagem de baixa qualidade ou ter proteção especial")
+    return resultado, "ocr"
 
 
 # ══════════════════════════════════════════════════════════════
@@ -270,6 +431,9 @@ def _ocr_em_imagem(dados_img: bytes, fmt: str) -> str:
 
 
 # ══════════════════════════════════════════════════════════════
+# 5. TABELAS
+# ══════════════════════════════════════════════════════════════
+
 def _tabela_para_html(dados: list) -> str:
     html = ['<table class="extracted-table">']
     for r, linha in enumerate(dados):
@@ -295,58 +459,6 @@ def _tabela_para_csv(dados: list) -> str:
         writer.writerow(row)
     return buf.getvalue().strip()
 
-
-# ══════════════════════════════════════════════════════════════
-# 6. HEADINGS
-# ══════════════════════════════════════════════════════════════
-
-def extrair_headings(pdf_path: str) -> list:
-    """Detecta títulos por tamanho de fonte relativo ao corpo."""
-    try:
-        import fitz
-    except ImportError:
-        return []
-
-    doc = fitz.open(pdf_path)
-    todos_tam = []
-    for page in doc:
-        for b in page.get_text("dict")["blocks"]:
-            if b.get("type") != 0:
-                continue
-            for l in b.get("lines", []):
-                for s in l.get("spans", []):
-                    if s.get("size", 0) > 0:
-                        todos_tam.append(s["size"])
-
-    medio = sorted(todos_tam)[len(todos_tam)//2] if todos_tam else 11
-    headings = []
-
-    for i, page in enumerate(doc):
-        for b in page.get_text("dict")["blocks"]:
-            if b.get("type") != 0:
-                continue
-            for l in b.get("lines", []):
-                for s in l.get("spans", []):
-                    tam = s.get("size", 0)
-                    txt = s.get("text", "").strip()
-                    negrito = "Bold" in s.get("font", "")
-                    if txt and (tam > medio * 1.2 or (negrito and len(txt) < 100)):
-                        razao = tam / max(medio, 1)
-                        nivel = 1 if razao >= 1.8 else 2 if razao >= 1.4 else 3 if razao >= 1.2 else 4
-                        headings.append({
-                            "pagina": i + 1,
-                            "texto": txt,
-                            "tamanho": round(tam, 1),
-                            "negrito": negrito,
-                            "nivel": nivel,
-                        })
-    doc.close()
-    return headings
-
-
-# ══════════════════════════════════════════════════════════════
-# 7. RASTERIZAÇÃO & OCR DE PÁGINAS
-# ══════════════════════════════════════════════════════════════
 
 def extrair_tabelas(pdf_path: str, paginas: list = None, ocr_fallback: bool = False, dpi: int = 200) -> list:
     """
@@ -499,6 +611,112 @@ def _parse_table_text_to_rows(text: str) -> list:
 
     return []
 
+
+# ══════════════════════════════════════════════════════════════
+# 6. HEADINGS
+# ══════════════════════════════════════════════════════════════
+
+def extrair_headings(pdf_path: str) -> list:
+    """Detecta títulos por tamanho de fonte relativo ao corpo."""
+    try:
+        import fitz
+    except ImportError:
+        return []
+
+    doc = fitz.open(pdf_path)
+    todos_tam = []
+    for page in doc:
+        for b in page.get_text("dict")["blocks"]:
+            if b.get("type") != 0:
+                continue
+            for l in b.get("lines", []):
+                for s in l.get("spans", []):
+                    if s.get("size", 0) > 0:
+                        todos_tam.append(s["size"])
+
+    medio = sorted(todos_tam)[len(todos_tam)//2] if todos_tam else 11
+    headings = []
+
+    for i, page in enumerate(doc):
+        for b in page.get_text("dict")["blocks"]:
+            if b.get("type") != 0:
+                continue
+            for l in b.get("lines", []):
+                for s in l.get("spans", []):
+                    tam = s.get("size", 0)
+                    txt = s.get("text", "").strip()
+                    negrito = "Bold" in s.get("font", "")
+                    if txt and (tam > medio * 1.2 or (negrito and len(txt) < 100)):
+                        razao = tam / max(medio, 1)
+                        nivel = 1 if razao >= 1.8 else 2 if razao >= 1.4 else 3 if razao >= 1.2 else 4
+                        headings.append({
+                            "pagina": i + 1,
+                            "texto": txt,
+                            "tamanho": round(tam, 1),
+                            "negrito": negrito,
+                            "nivel": nivel,
+                        })
+    doc.close()
+    return headings
+
+
+# ══════════════════════════════════════════════════════════════
+# 7. RASTERIZAÇÃO & OCR DE PÁGINAS
+# ══════════════════════════════════════════════════════════════
+
+def rasterizar_paginas(pdf_path: str, paginas: list = None, dpi: int = 150, pasta_saida: str = None) -> list:
+    """Rasteriza páginas do PDF como imagens PNG."""
+    try:
+        import fitz
+    except ImportError:
+        print("⚠️  PyMuPDF necessário: pip install pymupdf")
+        return []
+
+    doc = fitz.open(pdf_path)
+    indices = paginas if paginas else range(len(doc))
+    
+    if pasta_saida:
+        os.makedirs(pasta_saida, exist_ok=True)
+    else:
+        pasta_saida = tempfile.mkdtemp()
+    
+    imgs_path = []
+    zoom = dpi / 72
+    mat = fitz.Matrix(zoom, zoom)
+    
+    for i in indices:
+        if i >= len(doc):
+            continue
+        page = doc[i]
+        pix = page.get_pixmap(matrix=mat)
+        img_path = os.path.join(pasta_saida, f"pagina_{i+1:04d}.png")
+        pix.save(img_path)
+        imgs_path.append(img_path)
+    
+    doc.close()
+    return imgs_path
+
+
+# ══════════════════════════════════════════════════════════════
+# 8. GERAÇÃO DE HTML
+# ══════════════════════════════════════════════════════════════
+
+def gerar_html(resultado: dict, figs_extraidas: list, tabs_extraidas: list, 
+               headings: list, metadados: dict, caminho_saida: str, is_ipynb: bool = False):
+    """Gera HTML dark-theme completo com figuras e tabelas inline."""
+    
+    titulo = metadados.get("title") or Path(caminho_saida).stem
+    autor = metadados.get("author") or "Desconhecido"
+    
+    # Agrupar figuras e tabelas por página
+    figs_pag = {}
+    for fig in figs_extraidas:
+        figs_pag.setdefault(fig["pagina"], []).append(fig)
+    
+    tabs_pag = {}
+    for tab in tabs_extraidas:
+        tabs_pag.setdefault(tab["pagina"], []).append(tab)
+
     # Sidebar navigation
     nav_items = ""
     for h in headings[:50]:
@@ -513,8 +731,8 @@ def _parse_table_text_to_rows(text: str) -> list:
 
     # Conteúdo principal
     conteudo = ""
-    for pag in sorted(texto_por_pagina.keys()):
-        texto = texto_por_pagina[pag]
+    for pag in sorted(resultado.keys()):
+        texto = resultado[pag]
         
         conteudo += f'\n<div class="page-block">\n'
         lbl = "Célula" if is_ipynb else "Pág."
@@ -678,15 +896,15 @@ figcaption{{margin-top:.75rem;font-size:.83rem;color:var(--mt);text-align:left}}
     <p class="aut">{autor}</p>
     <div class="badges">
       <span class="badge">Páginas: <b>{metadados.get('paginas_total','?')}</b></span>
-      <span class="badge">Figuras: <b>{len(figuras)}</b></span>
-      <span class="badge">Tabelas: <b>{len(tabelas)}</b></span>
+      <span class="badge">Figuras: <b>{len(figs_extraidas)}</b></span>
+      <span class="badge">Tabelas: <b>{len(tabs_extraidas)}</b></span>
       <span class="badge">Headings: <b>{len(headings)}</b></span>
     </div>
   </div>
   <div class="stats">
-    <span class="badge">📄 {len(texto_por_pagina)} {'células' if is_ipynb else 'páginas'}</span>
-    <span class="badge">🖼️ {len(figuras)} figura(s)</span>
-    <span class="badge">📊 {len(tabelas)} tabela(s)</span>
+    <span class="badge">📄 {len(resultado)} {'células' if is_ipynb else 'páginas'}</span>
+    <span class="badge">🖼️ {len(figs_extraidas)} figura(s)</span>
+    <span class="badge">📊 {len(tabs_extraidas)} tabela(s)</span>
     <span class="badge">📑 {len(headings)} título(s)</span>
   </div>
   {conteudo}
@@ -779,7 +997,6 @@ def salvar_txt(resultado: dict, caminho: str, tabelas: list = None):
     print(f"✅ TXT: {caminho}")
 
 
-
 def salvar_json(resultado: dict, caminho: str, tabelas: list = None, headings: list = None, metadados: dict = None):
     """Salva em JSON estruturado: conteudo, tabelas, headings, metadados."""
     payload = {
@@ -812,20 +1029,14 @@ def salvar_json(resultado: dict, caminho: str, tabelas: list = None, headings: l
     print(f"✅ JSON: {caminho}")
 
 
-def salvar_blocos_para_claude(resultado: dict, caminho: str, tokens: int = 3000):
-    chars = tokens * 4
-    blocos, atual, pags = [], "", []
-    for pag, texto in sorted(resultado.items()):
-        if not texto:
-            continue
-        frag = f"\n[Página {pag}]\n{texto}\n"
-        if len(atual) + len(frag) > chars and atual:
-            blocos.append({"bloco": len(blocos)+1, "paginas": pags[:], "conteudo": atual.strip()})
-            atual, pags = "", []
-        atual += frag
-        pags.append(pag)
-    if atual:
-        blocos.append({"bloco": len(blocos)+1, "paginas": pags, "conteudo": atual.strip()})
+def salvar_blocos_para_claude(resultado: dict, caminho: str, tokens: int = 3000,
+                              headings: list = None, overlap: int = 0, is_ipynb: bool = False):
+    from app.chunking import dividir
+    rotulo = "Célula" if is_ipynb else "Página"
+    chunks = dividir(resultado, headings, max_tokens=tokens, overlap_tokens=overlap,
+                     rotulo_pagina=lambda p: f"[{rotulo} {p}]", prosa=not is_ipynb)
+    blocos = [{"bloco": c.indice, "paginas": c.paginas, "secao": c.secao,
+               "tokens": c.tokens, "conteudo": c.texto} for c in chunks]
     with open(caminho, "w", encoding="utf-8") as f:
         json.dump(blocos, f, ensure_ascii=False, indent=2)
     print(f"✅ {len(blocos)} blocos: {caminho}")
@@ -1008,12 +1219,17 @@ def main():
         description="Extrai texto, figuras e tabelas de PDFs e IPYNB localmente.")
     p.add_argument("arquivo", help="Arquivo PDF ou Notebook (.ipynb)")
     p.add_argument("--output", "-o")
-    p.add_argument("--modo", choices=["txt", "json", "blocos"], default="txt")
+    p.add_argument("--modo", choices=["txt", "json", "blocos", "jsonl"], default="txt",
+                   help="jsonl = documento normalizado + chunks para RAG (um por linha)")
     p.add_argument("--paginas", "-p",
                    help="Ex: '1-30' ou '1,5,10-20'")
     p.add_argument("--metodo", choices=["auto", "texto", "visual", "ocr"], default="auto")
-    p.add_argument("--dpi", type=int, default=150)
-    p.add_argument("--tokens", type=int, default=3000)
+    p.add_argument("--dpi", type=int, default=300,
+                   help="DPI para rasterização/OCR (padrão: 300)")
+    p.add_argument("--tokens", type=int, default=None,
+                   help="Tokens máximos por bloco (padrão: 3000 em blocos, 800 em jsonl)")
+    p.add_argument("--overlap", type=int, default=None,
+                   help="Tokens repetidos entre blocos da mesma seção (padrão: 0 em blocos, 100 em jsonl)")
     p.add_argument("--tamanho-min-img", type=int, default=5,
                    help="Tamanho mínimo de imagem em KB (padrão: 5)")
     p.add_argument("--html", action="store_true",
@@ -1030,6 +1246,19 @@ def main():
                    help="Aplica OCR nas figuras extraídas (requer pytesseract)")
     p.add_argument("--diagnostico", action="store_true",
                    help="Apenas exibe diagnóstico, sem extrair")
+    llm_grp = p.add_argument_group("LLM (Ollama) — só com --modo jsonl")
+    llm_grp.add_argument("--descrever-imagens", action="store_true",
+                         help="Modelo de visão descreve figuras (inclui figuras vetoriais)")
+    llm_grp.add_argument("--enriquecer", action="store_true",
+                         help="Resumo, palavras-chave e perguntas por chunk")
+    llm_grp.add_argument("--resumo", action="store_true",
+                         help="Resumo hierárquico seções → capítulos → documento (implica --enriquecer)")
+    llm_grp.add_argument("--embeddings", action="store_true",
+                         help="Embeddings de cada chunk (bge-m3)")
+    llm_grp.add_argument("--completo", action="store_true",
+                         help="Todas as etapas de LLM acima")
+    llm_grp.add_argument("--idioma", default="português",
+                         help="Idioma das descrições/resumos (padrão: português)")
     args = p.parse_args()
 
     if not os.path.exists(args.arquivo):
@@ -1066,10 +1295,51 @@ def main():
 
     paginas = parse_paginas(args.paginas) if args.paginas else None
 
+    # ── Ingestão normalizada (RAG / integração com outras aplicações)
+    if args.modo == "jsonl":
+        from app import enriquecer as enr
+        from app import ingest
+        from app.llm import ErroLLM
+        metodo_ing = args.metodo if args.metodo in ("auto", "texto", "ocr") else "auto"
+        etapas = enr.Etapas(
+            descrever_figuras=args.descrever_imagens or args.completo,
+            enriquecer=args.enriquecer or args.completo,
+            resumo=args.resumo or args.completo,
+            embeddings=args.embeddings or args.completo)
+
+        def _progresso(etapa, feito, total):
+            fim = "\n" if feito >= total else ""
+            print(f"\r   ⏳ {etapa:15s} {feito}/{total}", end=fim, flush=True)
+
+        try:
+            d = enr.executar(
+                args.arquivo, etapas=etapas, idioma=args.idioma, progresso=_progresso,
+                ingest_kwargs=dict(paginas=paginas, metodo=metodo_ing,
+                                   tabelas_ocr=args.tabelas_ocr, ocr_figuras=args.ocr_figuras,
+                                   tamanho_min_img=args.tamanho_min_img, dpi=args.dpi),
+                chunk_kwargs=dict(max_tokens=args.tokens or 800,
+                                  overlap_tokens=100 if args.overlap is None else args.overlap))
+        except ErroLLM as e:
+            print(f"\n❌ {e}")
+            sys.exit(2)
+        chunks = d.pop("chunks")
+        saida = args.output or f"{stem}.jsonl"
+        with open(saida, "w", encoding="utf-8") as f:
+            f.write(ingest.para_jsonl(chunks))
+        with open(Path(saida).with_suffix(".doc.json"), "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        for aviso in d["avisos"]:
+            print(f"   ⚠️  {aviso}")
+        if d.get("resumo"):
+            print(f"\n📝 Resumo do documento:\n{d['resumo']['documento']['resumo']}\n")
+        print(f"✅ {len(chunks)} chunks: {saida}  (+ {Path(saida).with_suffix('.doc.json')})")
+        return
+
     # Extrair todos os dados
     if is_ipynb:
         resultado, figs_extraidas, headings_extraidos, metadados_extraidos = extrair_dados_ipynb(args.arquivo)
         tabs_extraidas = []
+        metodo_usado = "texto"
     else:
         resultado = {}
         figs_extraidas = []
@@ -1077,15 +1347,12 @@ def main():
         headings_extraidos = []
         metadados_extraidos = extrair_metadados(args.arquivo)
         
-        # ── Extração de texto PDF
+        # ── Extração de texto PDF com fallback automático
         metodo = args.metodo if args.metodo != "auto" else diag["metodo_recomendado"]
-        print(f"\n🔧 Método de extração: {metodo.upper()}")
         
         if metodo == "texto":
-            resultado = extrair_texto_pymupdf(args.arquivo, paginas)
-            amostra = " ".join(list(resultado.values())[:2])
-            if sum(1 for c in amostra if c.isprintable()) < len(amostra) * 0.5:
-                print("   ⚠️  Resultado parece corrompido — tente --metodo visual")
+            # Usa fallback automático
+            resultado, metodo_usado = extrair_texto_com_fallback(args.arquivo, paginas, dpi=args.dpi)
         elif metodo == "visual":
             pasta = f"{stem}_imagens"
             imgs = rasterizar_paginas(args.arquivo, paginas=paginas, dpi=args.dpi, pasta_saida=pasta)
@@ -1093,7 +1360,11 @@ def main():
             print("   📌 Envie as imagens ao Claude para leitura visual.")
             return
         elif metodo == "ocr":
-            resultado = extrair_texto_ocr(args.arquivo, paginas=paginas)
+            print(f"\n🔧 Método de extração: OCR (pytesseract)")
+            resultado = extrair_texto_ocr(args.arquivo, paginas=paginas, dpi=args.dpi)
+            metodo_usado = "ocr"
+        else:
+            resultado, metodo_usado = extrair_texto_com_fallback(args.arquivo, paginas, dpi=args.dpi)
 
     # ── Só headings
     if args.headings:
@@ -1163,13 +1434,18 @@ def main():
                    headings=headings_extraidos if not is_ipynb else None,
                    metadados=metadados_extraidos if not is_ipynb else None)
     elif args.modo == "blocos":
-        salvar_blocos_para_claude(resultado, saida, args.tokens)
+        if not is_ipynb:
+            headings_extraidos = extrair_headings(args.arquivo)
+        salvar_blocos_para_claude(resultado, saida, args.tokens or 3000,
+                                  headings=headings_extraidos, overlap=args.overlap or 0,
+                                  is_ipynb=is_ipynb)
 
     total_chars  = sum(len(t) for t in resultado.values())
     total_tokens = total_chars // 4
     print(f"\n📊 Resultado:")
     lbl = "Células processadas" if is_ipynb else "Páginas processadas"
     print(f"   {lbl} : {len(resultado)}")
+    print(f"   Método usado        : {metodo_usado if not is_ipynb else 'texto'}")
     print(f"   Caracteres totais   : {total_chars:,}")
     print(f"   Tokens estimados    : ~{total_tokens:,}")
     if total_tokens > 50_000:

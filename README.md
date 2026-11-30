@@ -102,7 +102,7 @@ O projeto inclui uma API HTTP com documentação automática (Swagger).
 pip install -r requirements.txt
 
 # Rodar com hot-reload
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 A interface Web está disponível em `http://localhost:8000/`.
@@ -118,6 +118,87 @@ A interface Web está disponível em `http://localhost:8000/`.
 - `POST /figuras` — baixa figuras (ZIP ou JSON)
 - `POST /tabelas` — extrai tabelas (PDF only)
 - `POST /tabelas` aceita `tabelas_ocr=true` para tentar OCR em tabelas não detectadas
+
+---
+
+## 🔌 Ingestão para RAG / outras aplicações
+
+`POST /ingest` (API) e `--modo jsonl` (CLI) são a porta de entrada única: qualquer PDF,
+`.ipynb` ou imagem vira um documento no formato estável **`lector.documento/v1`**,
+com chunks prontos para embeddings, agentes ou análises.
+
+```bash
+# API: documento completo (JSON) ou um chunk por linha (JSONL)
+curl -F "arquivo=@livro.pdf" -F "max_tokens=800" -F "overlap=100" http://localhost:8000/ingest
+curl -F "arquivo=@livro.pdf" -F "formato=jsonl" http://localhost:8000/ingest -o livro.jsonl
+
+# CLI: gera livro.jsonl (chunks) + livro.doc.json (metadados, headings, figuras, tabelas)
+python -m app.extractor livro.pdf --modo jsonl --tokens 800 --overlap 100
+```
+
+Cada chunk:
+
+```json
+{
+  "id": "29741751a05ee5c9-0002",      // estável: hash do arquivo + posição
+  "doc_id": "29741751a05ee5c9",
+  "fonte": "livro.pdf",
+  "tipo": "texto",                    // texto | tabela | figura
+  "texto": "...",
+  "tokens": 450,
+  "paginas": [29, 30],
+  "secao": ["State Values and Bellman Equation", "Motivating example 1"],
+  "contexto": "livro > State Values and Bellman Equation > Motivating example 1",
+  "figuras": ["fig-p29-1"]
+}
+```
+
+Como os blocos são montados:
+
+- **Por seção:** os títulos vêm do sumário (bookmarks) do PDF quando ele existe; senão, do tamanho da fonte. Cada seção começa um chunk novo.
+- **Limite rígido de tokens:** parágrafos grandes são quebrados por frase. A contagem usa `tiktoken` se estiver instalado (`pip install tiktoken`); senão, chars/4.
+- **Overlap:** quando um chunk é cortado no meio de uma seção, os últimos parágrafos se repetem no início do próximo.
+- **Limpeza:** cabeçalhos/rodapés de página e números de página são removidos; palavras hifenizadas no fim da linha são reunidas.
+- **Tabelas** viram chunks próprios em Markdown. **Figuras** ficam referenciadas por id (o base64 só sai com `imagens_base64=true`).
+- O campo `contexto` serve para ser prefixado ao texto antes de gerar o embedding.
+
+O tamanho máximo de upload é configurável com `LECTOR_MAX_UPLOAD_MB` (padrão: 200).
+
+## 🤖 Enriquecimento com LLMs locais (Ollama)
+
+Etapas opcionais sobre a ingestão. O texto original dos chunks **nunca é reescrito**: o LLM só acrescenta campos.
+
+| Etapa | O que faz | Modelo padrão |
+|---|---|---|
+| `descrever_figuras` | Captura imagens embutidas **e figuras vetoriais** (diagramas, gráficos, grids) e as descreve usando o texto da página como contexto. Cada descrição vira um chunk `tipo: "figura"`. | `gemma4:12b` |
+| `enriquecer` | Por chunk: `resumo`, `palavras_chave`, `perguntas` que ele responde e `qualidade` (`boa` / `ruidosa` / `sem_conteudo`). | `qwen3.5:4b` |
+| `resumo` | Resumo hierárquico seções → capítulos → documento (map-reduce sobre os resumos dos chunks). | `qwen3.5:9b-mtp-q8_0` |
+| `embeddings` | Vetor de `contexto + resumo + texto` de cada chunk. | `bge-m3:latest` |
+
+```bash
+# CLI
+python -m app.extractor livro.pdf --modo jsonl --completo
+python -m app.extractor livro.pdf --modo jsonl --enriquecer --embeddings
+
+# API (em segundo plano — pode levar de minutos a mais de uma hora em CPU)
+curl -F "arquivo=@livro.pdf" -F "descrever_figuras=true" http://localhost:8000/jobs
+curl http://localhost:8000/jobs/<id>                    # progresso
+curl http://localhost:8000/jobs/<id>/resultado -o livro.lector.json
+curl "http://localhost:8000/jobs/<id>/resultado?formato=jsonl" -o livro.jsonl
+curl http://localhost:8000/llm/status                   # Ollama e modelos instalados
+```
+
+- Todas as respostas passam por **cache em SQLite**, com chave por modelo, versão do prompt e entrada. Reprocessar o mesmo arquivo é quase instantâneo.
+- O processamento para após 3 falhas seguidas (Ollama fora do ar, por exemplo) e verifica os modelos **antes** de começar.
+- Os modelos são configuráveis por variável de ambiente: `OLLAMA_URL`, `LECTOR_MODELO_TEXTO`, `LECTOR_MODELO_RESUMO`, `LECTOR_MODELO_VISAO`, `LECTOR_MODELO_EMBED`, `LECTOR_CACHE`, `LECTOR_DATA_DIR`.
+- **Docker:** o container acessa o Ollama do host via `host.docker.internal`. No Linux, o Ollama precisa escutar fora do localhost (`OLLAMA_HOST=0.0.0.0` no serviço do Ollama).
+
+### Testes
+
+```bash
+pip install pytest httpx
+python -m pytest tests
+```
 
 ---
 
