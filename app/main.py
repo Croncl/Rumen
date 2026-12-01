@@ -302,6 +302,13 @@ async def criar_job(
     return {"id": job_id, "status": f"/jobs/{job_id}", "resultado": f"/jobs/{job_id}/resultado"}
 
 
+@app.get("/jobs", tags=["LLM"])
+def listar_jobs(limite: int = 50):
+    """Jobs mais recentes primeiro."""
+    return {"jobs": [{k: v for k, v in s.items() if k not in ("pid", "detalhe")}
+                     for s in jobs.listar(limite)]}
+
+
 @app.get("/jobs/{job_id}", tags=["LLM"])
 def ver_job(job_id: str):
     try:

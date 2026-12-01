@@ -75,6 +75,8 @@ def test_jobs_fluxo_completo(pdf_com_secoes, monkeypatch, tmp_path):
     assert r.status_code == 200 and r.json()["resultados"]
     assert client.delete(f"/indice/documentos/{d['doc_id']}").status_code == 200
     assert client.get(f"/indice/documentos/{d['doc_id']}").status_code == 404
+    listados = client.get("/jobs").json()["jobs"]
+    assert [j["id"] for j in listados] == [job] and "pid" not in listados[0]
     linhas = client.get(f"/jobs/{job}/resultado?formato=jsonl").text.splitlines()
     assert len(linhas) == len(d["chunks"])
 

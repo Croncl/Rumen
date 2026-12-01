@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Rumen - Document Processor</title>
+    <title>Rumen</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -12,18 +12,16 @@
             --primary: #38bdf8;
             --secondary: #818cf8;
             --accent: #f472b6;
+            --ok: #4ade80;
+            --warn: #fbbf24;
             --text-main: #f8fafc;
             --text-muted: #94a3b8;
             --glass-bg: rgba(30, 41, 59, 0.7);
             --glass-border: rgba(255, 255, 255, 0.1);
+            --field-bg: rgba(15, 23, 42, 0.6);
         }
 
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            font-family: 'Outfit', sans-serif;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Outfit', system-ui, sans-serif; }
 
         body {
             background-color: var(--bg-1);
@@ -35,392 +33,289 @@
             position: relative;
         }
 
-        /* Animated Background Gradients */
+        .bg-glow, .bg-glow-2 {
+            position: fixed; border-radius: 50%; opacity: 0.15; filter: blur(80px); z-index: -1;
+        }
         .bg-glow {
-            position: fixed;
-            width: 600px;
-            height: 600px;
+            width: 600px; height: 600px; top: -200px; left: -200px;
             background: radial-gradient(circle, var(--primary) 0%, transparent 70%);
-            top: -200px;
-            left: -200px;
-            opacity: 0.15;
-            filter: blur(80px);
-            z-index: -1;
             animation: float 10s infinite alternate ease-in-out;
         }
-
         .bg-glow-2 {
-            position: fixed;
-            width: 500px;
-            height: 500px;
+            width: 500px; height: 500px; bottom: -100px; right: -100px;
             background: radial-gradient(circle, var(--accent) 0%, transparent 70%);
-            bottom: -100px;
-            right: -100px;
-            opacity: 0.15;
-            filter: blur(80px);
-            z-index: -1;
             animation: float 12s infinite alternate-reverse ease-in-out;
         }
-
         @keyframes float {
             0% { transform: translate(0, 0) scale(1); }
             100% { transform: translate(50px, 50px) scale(1.1); }
         }
 
-        header {
-            text-align: center;
-            padding: 3rem 1rem 1rem;
-        }
+        header { text-align: center; padding: 2.5rem 1rem 0.5rem; }
 
         h1 {
-            font-size: 3.5rem;
-            font-weight: 800;
+            font-size: 3.5rem; font-weight: 800; letter-spacing: -1px; margin-bottom: 0.3rem;
             background: linear-gradient(135deg, var(--primary), var(--secondary), var(--accent));
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            margin-bottom: 0.5rem;
-            letter-spacing: -1px;
+            -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
         }
 
-        p.subtitle {
-            color: var(--text-muted);
-            font-size: 1.1rem;
-            font-weight: 300;
+        p.subtitle { color: var(--text-muted); font-size: 1.1rem; font-weight: 300; }
+
+        .llm-pill {
+            display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.9rem;
+            padding: 0.3rem 0.8rem; border-radius: 999px; font-size: 0.85rem;
+            background: var(--glass-bg); border: 1px solid var(--glass-border); color: var(--text-muted);
+            cursor: help;
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+        .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+        .dot.warn { background: var(--warn); }
+        .dot.err { background: var(--accent); }
+
+        /* Tabs */
+        nav.tabs {
+            display: flex; gap: 0.4rem; justify-content: center; flex-wrap: wrap;
+            padding: 1.5rem 1rem 0;
+        }
+        nav.tabs button {
+            background: transparent; border: 1px solid transparent; color: var(--text-muted);
+            padding: 0.6rem 1.2rem; border-radius: 999px; font-size: 1rem; font-weight: 600; cursor: pointer;
+            transition: all 0.2s;
+        }
+        nav.tabs button:hover { color: var(--text-main); background: rgba(255,255,255,0.05); }
+        nav.tabs button[aria-selected="true"] {
+            color: var(--text-main); background: var(--glass-bg); border-color: var(--glass-border);
+        }
+        .badge-count {
+            display: inline-block; min-width: 1.4em; padding: 0 0.4em; margin-left: 0.3em;
+            border-radius: 999px; background: var(--primary); color: var(--bg-1); font-size: 0.75rem;
         }
 
         main {
-            flex: 1;
-            max-width: 900px;
-            width: 100%;
-            margin: 0 auto;
-            padding: 2rem;
-            display: flex;
-            flex-direction: column;
-            gap: 2rem;
+            flex: 1; max-width: 960px; width: 100%; margin: 0 auto;
+            padding: 1.5rem max(16px, 2rem) 3rem;
+            display: flex; flex-direction: column; gap: 1.5rem;
         }
 
-        /* Glass Panel */
+        .tab-panel { display: flex; flex-direction: column; gap: 1.5rem; }
+
         .glass-panel {
             background: var(--glass-bg);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid var(--glass-border);
-            border-radius: 24px;
-            padding: 2rem;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
-            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border); border-radius: 24px;
+            padding: 2rem; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
         }
+        @media (max-width: 600px) { .glass-panel { padding: 1.2rem; border-radius: 16px; } h1 { font-size: 2.6rem; } }
 
-        /* Upload Zone */
+        h2.panel-title { font-size: 1.2rem; color: var(--primary); margin-bottom: 1rem; font-weight: 600; }
+        .muted { color: var(--text-muted); }
+        .small { font-size: 0.85rem; }
+
+        /* Upload */
         .upload-zone {
-            border: 2px dashed var(--glass-border);
-            border-radius: 16px;
-            padding: 3rem 2rem;
-            text-align: center;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            position: relative;
-            overflow: hidden;
-            background: rgba(15, 23, 42, 0.4);
+            border: 2px dashed var(--glass-border); border-radius: 16px; padding: 2.5rem 1.5rem;
+            text-align: center; cursor: pointer; transition: all 0.3s ease; background: rgba(15, 23, 42, 0.4);
         }
-
         .upload-zone:hover, .upload-zone.dragover {
-            border-color: var(--primary);
-            background: rgba(56, 189, 248, 0.05);
-            transform: translateY(-2px);
+            border-color: var(--primary); background: rgba(56, 189, 248, 0.05); transform: translateY(-2px);
         }
+        .upload-icon { font-size: 3rem; margin-bottom: 0.8rem; display: inline-block; transition: transform 0.3s; }
+        .upload-zone:hover .upload-icon { transform: translateY(-5px); }
+        .upload-text { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.4rem; }
+        .upload-hint { color: var(--text-muted); font-size: 0.9rem; }
+        input[type="file"] { display: none; }
 
-        .upload-icon {
-            font-size: 3rem;
-            margin-bottom: 1rem;
-            display: inline-block;
-            transition: transform 0.3s ease;
-        }
-
-        .upload-zone:hover .upload-icon {
-            transform: translateY(-5px);
-        }
-
-        .upload-text {
-            font-size: 1.2rem;
-            font-weight: 600;
-            color: var(--text-main);
-            margin-bottom: 0.5rem;
-        }
-
-        .upload-hint {
-            color: var(--text-muted);
-            font-size: 0.9rem;
-        }
-
-        input[type="file"] {
-            display: none;
-        }
-
-        /* File Info */
         .file-info {
-            display: none;
-            align-items: center;
-            gap: 1rem;
-            background: rgba(255, 255, 255, 0.05);
-            padding: 1rem;
-            border-radius: 12px;
-            margin-top: 1rem;
-            border: 1px solid var(--glass-border);
+            display: flex; align-items: center; gap: 1rem; padding: 1rem; border-radius: 12px;
+            background: rgba(255, 255, 255, 0.05); border: 1px solid var(--glass-border);
         }
-
-        .file-info.visible {
-            display: flex;
-            animation: fadeIn 0.4s ease;
-        }
-
-        .file-icon {
-            font-size: 2rem;
-        }
-
-        .file-details {
-            flex: 1;
-            overflow: hidden;
-        }
-
-        .file-name {
-            font-weight: 600;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .file-size {
-            font-size: 0.8rem;
-            color: var(--text-muted);
-        }
-
+        .file-icon { font-size: 2rem; }
+        .file-details { flex: 1; min-width: 0; }
+        .file-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .file-size { font-size: 0.8rem; color: var(--text-muted); }
         .file-remove {
-            background: transparent;
-            border: none;
-            color: var(--accent);
-            cursor: pointer;
-            font-size: 1.5rem;
-            transition: transform 0.2s;
-        }
-
-        .file-remove:hover {
-            transform: scale(1.2);
+            background: transparent; border: none; color: var(--accent); cursor: pointer; font-size: 1.5rem;
         }
 
         /* Controls */
         .controls {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 1.5rem;
-            margin-top: 1.5rem;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 1.2rem; margin-top: 1.5rem;
         }
+        .control-group { display: flex; flex-direction: column; gap: 0.5rem; }
+        .control-group > label, .label { font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }
 
-        .control-group {
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-
-        .control-group label {
-            font-size: 0.9rem;
-            color: var(--text-muted);
-            font-weight: 600;
-        }
-
-        select, input[type="text"] {
-            background: rgba(15, 23, 42, 0.6);
-            border: 1px solid var(--glass-border);
-            color: var(--text-main);
-            padding: 0.8rem 1rem;
-            border-radius: 8px;
-            outline: none;
-            font-size: 1rem;
+        select, input[type="text"], input[type="number"], textarea {
+            background: var(--field-bg); border: 1px solid var(--glass-border); color: var(--text-main);
+            padding: 0.75rem 1rem; border-radius: 8px; outline: none; font-size: 1rem; width: 100%;
             transition: border-color 0.3s;
         }
+        textarea { resize: vertical; min-height: 90px; line-height: 1.5; }
+        select:focus, input:focus, textarea:focus { border-color: var(--primary); }
 
-        select:focus, input[type="text"]:focus {
-            border-color: var(--primary);
+        .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.6rem; margin-top: 1.2rem; }
+        .check {
+            display: flex; gap: 0.7rem; align-items: flex-start; padding: 0.8rem 1rem; border-radius: 10px;
+            background: rgba(255,255,255,0.03); border: 1px solid var(--glass-border); cursor: pointer;
         }
+        .check:has(input:checked) { border-color: rgba(56,189,248,0.5); background: rgba(56,189,248,0.06); }
+        .check input { margin-top: 0.25rem; accent-color: var(--primary); width: 1rem; height: 1rem; flex: none; }
+        .check strong { display: block; font-weight: 600; }
+        .check span { color: var(--text-muted); font-size: 0.85rem; }
 
-        /* Action Buttons */
-        .actions {
-            display: flex;
-            gap: 1rem;
-            margin-top: 2rem;
-            flex-wrap: wrap;
+        .segmented {
+            display: inline-flex; background: var(--field-bg); border: 1px solid var(--glass-border);
+            border-radius: 10px; padding: 3px; gap: 3px;
         }
-
-        button.btn {
-            padding: 0.8rem 1.5rem;
-            border-radius: 8px;
-            border: none;
-            font-weight: 600;
-            font-size: 1rem;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.5rem;
-            flex: 1;
-            min-width: 150px;
+        .segmented button {
+            background: transparent; border: none; color: var(--text-muted); padding: 0.5rem 1rem;
+            border-radius: 7px; font-weight: 600; cursor: pointer; font-size: 0.95rem;
         }
+        .segmented button[aria-pressed="true"] { background: rgba(56,189,248,0.15); color: var(--text-main); }
 
+        /* Buttons */
+        .actions { display: flex; gap: 1rem; margin-top: 1.8rem; flex-wrap: wrap; }
+        button.btn, a.btn {
+            padding: 0.8rem 1.5rem; border-radius: 8px; border: none; font-weight: 600; font-size: 1rem;
+            cursor: pointer; transition: all 0.3s ease; display: inline-flex; align-items: center;
+            justify-content: center; gap: 0.5rem; text-decoration: none;
+        }
+        .actions .btn { flex: 1; min-width: 150px; }
         .btn-primary {
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            color: white;
+            background: linear-gradient(135deg, var(--primary), var(--secondary)); color: white;
             box-shadow: 0 4px 15px rgba(56, 189, 248, 0.4);
         }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(56, 189, 248, 0.6); }
+        .btn-secondary { background: rgba(255, 255, 255, 0.1); color: var(--text-main); border: 1px solid var(--glass-border) !important; }
+        .btn-secondary:hover { background: rgba(255, 255, 255, 0.15); }
+        .btn-sm { padding: 0.4rem 0.8rem !important; font-size: 0.85rem !important; border-radius: 6px !important; }
+        .btn-danger { color: var(--accent) !important; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; transform: none !important; }
 
-        .btn-primary:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 20px rgba(56, 189, 248, 0.6);
-        }
-
-        .btn-secondary {
-            background: rgba(255, 255, 255, 0.1);
-            color: var(--text-main);
-            border: 1px solid var(--glass-border);
-        }
-
-        .btn-secondary:hover {
-            background: rgba(255, 255, 255, 0.15);
-        }
-
-        button:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-            transform: none !important;
-        }
-
-        /* Loading Spinner */
         .spinner {
-            display: none;
-            width: 20px;
-            height: 20px;
-            border: 3px solid rgba(255,255,255,0.3);
-            border-radius: 50%;
-            border-top-color: white;
-            animation: spin 1s ease-in-out infinite;
+            width: 20px; height: 20px; border: 3px solid rgba(255,255,255,0.3); border-radius: 50%;
+            border-top-color: white; animation: spin 1s ease-in-out infinite;
         }
+        @keyframes spin { to { transform: rotate(360deg); } }
 
-        .progress-panel {
-            margin-top: 1.5rem;
-            display: none;
-            gap: 0.75rem;
-        }
-
-        .progress-label {
-            color: var(--text-main);
-            font-size: 0.95rem;
-            font-weight: 600;
-        }
-
-        .progress-bar-wrapper {
-            background: rgba(255,255,255,0.08);
-            border: 1px solid var(--glass-border);
-            border-radius: 999px;
-            overflow: hidden;
-            height: 14px;
-        }
-
+        .progress-panel { margin-top: 1.5rem; display: flex; flex-direction: column; gap: 0.6rem; }
+        .progress-label { font-size: 0.95rem; font-weight: 600; }
         progress {
-            width: 100%;
-            height: 100%;
-            appearance: none;
-            border: none;
-        }
-
-        progress::-webkit-progress-bar {
+            width: 100%; height: 10px; appearance: none; border: none; border-radius: 999px; overflow: hidden;
             background: rgba(255,255,255,0.08);
         }
+        progress::-webkit-progress-bar { background: rgba(255,255,255,0.08); }
+        progress::-webkit-progress-value { background: linear-gradient(90deg, var(--primary), var(--secondary)); }
+        progress::-moz-progress-bar { background: linear-gradient(90deg, var(--primary), var(--secondary)); }
 
-        progress::-webkit-progress-value {
-            background: linear-gradient(90deg, var(--primary), var(--secondary));
-        }
-
-        progress::-moz-progress-bar {
-            background: linear-gradient(90deg, var(--primary), var(--secondary));
-        }
-
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-
-        /* Results Area */
-        #results-container {
-            display: none;
-            margin-top: 2rem;
-            animation: slideUp 0.5s ease;
-        }
-
-        @keyframes slideUp {
-            from { opacity: 0; transform: translateY(20px); }
-            to { opacity: 1; transform: translateY(0); }
-        }
-
-        .result-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 1rem;
-        }
-
-        .result-title {
-            font-size: 1.2rem;
-            font-weight: 600;
-            color: var(--primary);
-        }
-
+        /* Results */
+        .result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; gap: 1rem; }
+        .result-title { font-size: 1.2rem; font-weight: 600; color: var(--primary); }
         .result-content {
-            background: rgba(15, 23, 42, 0.8);
-            border: 1px solid var(--glass-border);
-            border-radius: 12px;
-            overflow: hidden;
-            position: relative;
+            background: rgba(15, 23, 42, 0.8); border: 1px solid var(--glass-border);
+            border-radius: 12px; overflow: hidden;
         }
-
         pre {
-            padding: 1.5rem;
-            overflow-x: auto;
-            white-space: pre-wrap;
-            font-family: monospace;
-            font-size: 0.9rem;
-            color: #a6e3a1;
-            max-height: 500px;
-            overflow-y: auto;
+            padding: 1.5rem; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, monospace;
+            font-size: 0.9rem; color: #a6e3a1; max-height: 500px;
         }
+        iframe { width: 100%; height: 600px; border: none; background: white; }
 
-        iframe {
-            width: 100%;
-            height: 600px;
-            border: none;
-            background: white; /* Iframe contents might need white bg depending on output */
+        .stats { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+        .stat {
+            flex: 1; min-width: 180px; padding: 1rem; border-radius: 8px;
+            background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border);
         }
-        
+        .stat .k { font-size: 0.8rem; color: var(--text-muted); }
+        .stat .v { font-size: 1.1rem; margin-top: 0.2rem; }
+        .callout {
+            background: rgba(56, 189, 248, 0.1); border-left: 4px solid var(--primary);
+            padding: 1.2rem 1.5rem; border-radius: 0 8px 8px 0; margin-bottom: 1.5rem; line-height: 1.7;
+        }
+        .callout.warn { background: rgba(251,191,36,0.08); border-left-color: var(--warn); }
+        table.meta { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        table.meta td { padding: 0.7rem; border-bottom: 1px solid var(--glass-border); vertical-align: top; overflow-wrap: anywhere; }
+        table.meta td:first-child { color: var(--primary); width: 30%; font-weight: 600; }
+
+        /* Lists / cards */
+        .list { display: flex; flex-direction: column; gap: 0.8rem; }
+        .card {
+            padding: 1rem 1.2rem; border-radius: 12px; background: rgba(15,23,42,0.5);
+            border: 1px solid var(--glass-border);
+        }
+        .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+        .card-title { font-weight: 600; overflow-wrap: anywhere; }
+        .card-sub { color: var(--text-muted); font-size: 0.85rem; margin-top: 0.2rem; }
+        .card-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.8rem; }
+        .card.clickable { cursor: pointer; transition: border-color 0.2s; }
+        .card.clickable:hover, .card.selected { border-color: rgba(56,189,248,0.5); }
+
+        .tag {
+            display: inline-block; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.78rem;
+            font-weight: 600; background: rgba(255,255,255,0.08); color: var(--text-muted); white-space: nowrap;
+        }
+        .tag.ok { background: rgba(74,222,128,0.12); color: var(--ok); }
+        .tag.run { background: rgba(56,189,248,0.12); color: var(--primary); }
+        .tag.err { background: rgba(244,114,182,0.12); color: var(--accent); }
+        .tag.warn { background: rgba(251,191,36,0.12); color: var(--warn); }
+        .tags { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.6rem; }
+
+        .job-progress { margin-top: 0.8rem; display: flex; flex-direction: column; gap: 0.4rem; }
+        .err-text { color: var(--accent); font-size: 0.85rem; margin-top: 0.6rem; overflow-wrap: anywhere; }
+
+        .empty { text-align: center; padding: 2rem 1rem; color: var(--text-muted); }
+
+        /* Summary tree */
+        .summary-doc { line-height: 1.7; margin-bottom: 1.2rem; }
+        details.cap {
+            border: 1px solid var(--glass-border); border-radius: 10px; margin-bottom: 0.6rem;
+            background: rgba(15,23,42,0.4);
+        }
+        details.cap > summary {
+            cursor: pointer; padding: 0.8rem 1rem; font-weight: 600; list-style: none;
+            display: flex; gap: 0.6rem; align-items: baseline;
+        }
+        details.cap > summary::before { content: "▸"; color: var(--primary); transition: transform 0.2s; }
+        details.cap[open] > summary::before { transform: rotate(90deg); }
+        details.cap > summary::-webkit-details-marker { display: none; }
+        .cap-body { padding: 0 1rem 1rem 2rem; line-height: 1.6; }
+        .sec { margin-top: 0.9rem; padding-left: 0.9rem; border-left: 2px solid var(--glass-border); }
+        .sec-title { font-weight: 600; font-size: 0.95rem; color: var(--secondary); }
+
+        /* Answer */
+        .answer { line-height: 1.75; font-size: 1.05rem; white-space: pre-wrap; }
+        .cite {
+            display: inline-block; padding: 0 0.35em; margin: 0 0.1em; border-radius: 4px; font-size: 0.8em;
+            background: rgba(56,189,248,0.18); color: var(--primary); text-decoration: none; font-weight: 600;
+            vertical-align: 0.1em;
+        }
+        .cite:hover { background: rgba(56,189,248,0.35); }
+        .source { scroll-margin-top: 1rem; }
+        .source.cited { border-color: rgba(56,189,248,0.4); }
+        .source.flash { animation: flash 1.2s ease; }
+        @keyframes flash { 0%, 40% { background: rgba(56,189,248,0.18); } 100% { background: rgba(15,23,42,0.5); } }
+        .source-n {
+            display: inline-flex; align-items: center; justify-content: center; min-width: 1.8em; height: 1.8em;
+            border-radius: 6px; background: rgba(255,255,255,0.08); font-weight: 600; font-size: 0.85rem; margin-right: 0.5rem;
+        }
+        .source.cited .source-n { background: rgba(56,189,248,0.2); color: var(--primary); }
+        .snippet { margin-top: 0.6rem; color: #cbd5e1; font-size: 0.92rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .snippet.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+        .linklike { background: none; border: none; color: var(--primary); cursor: pointer; font-size: 0.85rem; margin-top: 0.3rem; padding: 0; }
+
+        .row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; }
+        .row > .grow { flex: 1; min-width: 200px; }
+
         .toast {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            background: var(--glass-bg);
-            backdrop-filter: blur(10px);
-            border: 1px solid var(--accent);
-            padding: 1rem 1.5rem;
-            border-radius: 8px;
-            color: white;
-            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
-            transform: translateY(100px);
-            opacity: 0;
-            transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+            position: fixed; bottom: 20px; right: 20px; left: auto; max-width: calc(100% - 40px);
+            background: var(--glass-bg); backdrop-filter: blur(10px); border: 1px solid var(--accent);
+            padding: 1rem 1.5rem; border-radius: 8px; color: white; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            transform: translateY(100px); opacity: 0; transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
             z-index: 1000;
         }
+        .toast.show { transform: translateY(0); opacity: 1; }
 
-        .toast.show {
-            transform: translateY(0);
-            opacity: 1;
-        }
-
+        [hidden] { display: none !important; }
     </style>
 </head>
 <body>
@@ -430,384 +325,755 @@
     <header>
         <h1>Rumen</h1>
         <p class="subtitle">Processador Inteligente de Documentos</p>
+        <div class="llm-pill" id="llm-pill" title="Verificando o Ollama...">
+            <span class="dot" id="llm-dot"></span><span id="llm-text">Ollama: verificando...</span>
+        </div>
     </header>
 
+    <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="extrair" aria-selected="true">📄 Extrair</button>
+        <button role="tab" data-tab="processar" aria-selected="false">🤖 Processar com IA<span class="badge-count" id="jobs-ativos" hidden></span></button>
+        <button role="tab" data-tab="biblioteca" aria-selected="false">📚 Biblioteca</button>
+        <button role="tab" data-tab="perguntar" aria-selected="false">💬 Perguntar</button>
+    </nav>
+
     <main>
-        <div class="glass-panel">
-            <div class="upload-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+        <!-- Upload (compartilhado entre Extrair e Processar; é movido para a aba ativa) -->
+        <div id="upload-block">
+            <div class="upload-zone" id="drop-zone">
                 <div class="upload-icon">📄</div>
                 <div class="upload-text">Arraste e solte seu arquivo aqui</div>
-                <div class="upload-hint">PDF, Jupyter Notebook (.ipynb) ou Imagens (.png, .jpg)</div>
+                <div class="upload-hint">PDF, Jupyter Notebook (.ipynb) ou imagens (.png, .jpg, .webp)</div>
                 <input type="file" id="file-input" accept=".pdf,.ipynb,.png,.jpg,.jpeg,.webp">
             </div>
-
-            <div class="file-info" id="file-info">
+            <div class="file-info" id="file-info" hidden>
                 <div class="file-icon">📚</div>
                 <div class="file-details">
-                    <div class="file-name" id="file-name">documento.pdf</div>
-                    <div class="file-size" id="file-size">2.5 MB</div>
+                    <div class="file-name" id="file-name"></div>
+                    <div class="file-size" id="file-size"></div>
                 </div>
-                <button class="file-remove" onclick="removeFile()" title="Remover arquivo">×</button>
+                <button class="file-remove" id="file-remove" title="Remover arquivo">×</button>
             </div>
+        </div>
 
-            <div class="controls">
-                <div class="control-group">
-                    <label for="modo">Ação Desejada</label>
-                    <select id="modo">
-                        <option value="html">Gerar HTML Estilizado</option>
-                        <option value="blocos">Extrair para LLM (Blocos JSON)</option>
-                        <option value="txt">Extrair Texto Simples</option>
-                        <option value="diagnostico">Apenas Diagnóstico</option>
-                    </select>
+        <!-- ═════════ Extrair ═════════ -->
+        <section class="tab-panel" id="tab-extrair">
+            <div class="glass-panel">
+                <div class="upload-slot"></div>
+                <div class="controls">
+                    <div class="control-group">
+                        <label for="modo">Ação</label>
+                        <select id="modo">
+                            <option value="html">Gerar HTML estilizado</option>
+                            <option value="blocos">Extrair para LLM (blocos JSON)</option>
+                            <option value="txt">Extrair texto simples</option>
+                            <option value="diagnostico">Apenas diagnóstico</option>
+                        </select>
+                    </div>
+                    <div class="control-group">
+                        <label for="paginas">Páginas (opcional)</label>
+                        <input type="text" id="paginas" placeholder="Ex.: 1-10, 15" autocomplete="off">
+                    </div>
                 </div>
-                <div class="control-group">
-                    <label for="paginas">Páginas (Opcional)</label>
-                    <input type="text" id="paginas" placeholder="Ex: 1-10, 15" autocomplete="off">
+                <div class="actions">
+                    <button class="btn btn-primary" id="btn-process">
+                        <span class="spinner" id="process-spinner" hidden></span>
+                        <span id="process-text">Processar documento</span>
+                    </button>
                 </div>
-            </div>
-
-            <div class="actions">
-                <button class="btn btn-primary" id="btn-process" onclick="processDocument()">
-                    <span class="spinner" id="process-spinner"></span>
-                    <span id="process-text">Processar Documento</span>
-                </button>
-            </div>
-
-            <div class="progress-panel" id="progress-panel">
-                <div class="progress-label" id="progress-label">Aguardando ação...</div>
-                <div class="progress-bar-wrapper">
+                <div class="progress-panel" id="progress-panel" hidden>
+                    <div class="progress-label" id="progress-label"></div>
                     <progress id="progress-bar" value="0" max="100"></progress>
                 </div>
             </div>
-        </div>
 
-        <div id="results-container" class="glass-panel">
-            <div class="result-header">
-                <div class="result-title">Resultado</div>
-                <button class="btn btn-secondary" onclick="downloadResult()" id="btn-download" style="min-width:auto; padding:0.5rem 1rem;">⬇️ Baixar</button>
+            <div id="results-container" class="glass-panel" hidden>
+                <div class="result-header">
+                    <div class="result-title">Resultado</div>
+                    <button class="btn btn-secondary btn-sm" id="btn-download">⬇️ Baixar</button>
+                </div>
+                <div class="result-content" id="result-content"></div>
             </div>
-            <div class="result-content" id="result-content">
-                <!-- Content injected here (pre or iframe) -->
+        </section>
+
+        <!-- ═════════ Processar com IA ═════════ -->
+        <section class="tab-panel" id="tab-processar" hidden>
+            <div class="glass-panel">
+                <div class="upload-slot"></div>
+                <div class="checks">
+                    <label class="check"><input type="checkbox" id="j-enriquecer" checked>
+                        <div><strong>Enriquecer trechos</strong><span>Resumo, palavras-chave e perguntas por trecho</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-resumo" checked>
+                        <div><strong>Resumo hierárquico</strong><span>Seções → capítulos → documento</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-embeddings" checked>
+                        <div><strong>Embeddings</strong><span>Necessário para a busca semântica</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-figuras">
+                        <div><strong>Descrever figuras</strong><span>Modelo de visão; é a etapa mais lenta</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-indexar" checked>
+                        <div><strong>Adicionar à biblioteca</strong><span>Permite buscar e perguntar sobre o documento</span></div></label>
+                </div>
+                <div class="controls">
+                    <div class="control-group">
+                        <label for="j-paginas">Páginas (opcional)</label>
+                        <input type="text" id="j-paginas" placeholder="Ex.: 1-10, 15" autocomplete="off">
+                    </div>
+                    <div class="control-group">
+                        <label for="j-tokens">Tokens por trecho</label>
+                        <input type="number" id="j-tokens" value="800" min="50" max="32000" step="50">
+                    </div>
+                    <div class="control-group">
+                        <label for="j-idioma">Idioma dos resumos</label>
+                        <input type="text" id="j-idioma" value="português" autocomplete="off">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-primary" id="btn-job">
+                        <span class="spinner" id="job-spinner" hidden></span>
+                        <span>Iniciar processamento</span>
+                    </button>
+                </div>
+                <p class="muted small" style="margin-top:1rem">Roda em segundo plano. Em CPU, um livro pode levar de minutos a mais de uma hora; pode fechar a página e voltar depois.</p>
             </div>
-        </div>
+
+            <div class="glass-panel">
+                <div class="result-header">
+                    <h2 class="panel-title" style="margin:0">Processamentos</h2>
+                    <button class="btn btn-secondary btn-sm" id="btn-jobs-refresh">↻ Atualizar</button>
+                </div>
+                <div class="list" id="jobs-list"><div class="empty">Carregando...</div></div>
+            </div>
+        </section>
+
+        <!-- ═════════ Biblioteca ═════════ -->
+        <section class="tab-panel" id="tab-biblioteca" hidden>
+            <div class="glass-panel">
+                <div class="result-header">
+                    <h2 class="panel-title" style="margin:0">Documentos indexados</h2>
+                    <button class="btn btn-secondary btn-sm" id="btn-docs-refresh">↻ Atualizar</button>
+                </div>
+                <div class="list" id="docs-list"><div class="empty">Carregando...</div></div>
+            </div>
+            <div class="glass-panel" id="doc-detail" hidden></div>
+        </section>
+
+        <!-- ═════════ Perguntar ═════════ -->
+        <section class="tab-panel" id="tab-perguntar" hidden>
+            <div class="glass-panel">
+                <div class="segmented" role="group" aria-label="Tipo de consulta">
+                    <button data-q="perguntar" aria-pressed="true">Resposta com citações</button>
+                    <button data-q="buscar" aria-pressed="false">Só buscar trechos</button>
+                </div>
+                <div class="control-group" style="margin-top:1.2rem">
+                    <label for="q-texto" id="q-label">Pergunta</label>
+                    <textarea id="q-texto" placeholder="Ex.: Qual a diferença entre valor de estado e retorno?"></textarea>
+                </div>
+                <div class="controls">
+                    <div class="control-group">
+                        <label for="q-doc">Documento</label>
+                        <select id="q-doc"><option value="">Todos os documentos</option></select>
+                    </div>
+                    <div class="control-group">
+                        <label for="q-k">Trechos consultados</label>
+                        <input type="number" id="q-k" value="6" min="1" max="20">
+                    </div>
+                    <div class="control-group" id="q-modo-group" hidden>
+                        <label for="q-modo">Tipo de busca</label>
+                        <select id="q-modo">
+                            <option value="hibrido">Híbrida (significado + palavras)</option>
+                            <option value="semantico">Só por significado</option>
+                            <option value="palavras">Só por palavras</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-primary" id="btn-ask">
+                        <span class="spinner" id="ask-spinner" hidden></span>
+                        <span id="ask-text">Perguntar</span>
+                    </button>
+                </div>
+                <p class="muted small" style="margin-top:1rem">Ctrl+Enter envia. Respostas com LLM levam cerca de 30–40 s em CPU.</p>
+            </div>
+            <div class="glass-panel" id="q-result" hidden></div>
+        </section>
     </main>
 
-    <div class="toast" id="toast">Notificação aqui</div>
+    <div class="toast" id="toast" role="status"></div>
 
     <script>
-        const dropZone = document.getElementById('drop-zone');
-        const fileInput = document.getElementById('file-input');
-        const fileInfo = document.getElementById('file-info');
-        const fileName = document.getElementById('file-name');
-        const fileSize = document.getElementById('file-size');
-        const btnProcess = document.getElementById('btn-process');
-        const progressPanel = document.getElementById('progress-panel');
-        const progressBar = document.getElementById('progress-bar');
-        const progressLabel = document.getElementById('progress-label');
-        let currentFile = null;
-        let lastResultBlob = null;
-        let lastResultName = 'resultado';
+    // ══════════════════════ utilidades ══════════════════════
+    const $ = (sel, el = document) => el.querySelector(sel);
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-        // Drag & Drop Handling
-        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-            dropZone.addEventListener(eventName, preventDefaults, false);
-            document.body.addEventListener(eventName, preventDefaults, false);
-        });
-
-        function preventDefaults(e) {
-            e.preventDefault();
-            e.stopPropagation();
+    async function api(path, opts = {}) {
+        const r = await fetch(path, opts);
+        const tipo = r.headers.get('content-type') || '';
+        const corpo = tipo.includes('application/json') ? await r.json() : await r.text();
+        if (!r.ok) {
+            let msg = (corpo && corpo.detail) || (typeof corpo === 'string' && corpo) || `Erro ${r.status}`;
+            if (Array.isArray(msg)) msg = msg.map(e => e.msg).join('; ');
+            const e = new Error(msg); e.status = r.status; e.body = corpo; throw e;
         }
+        return corpo;
+    }
+    const postJSON = (path, data) => api(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 
-        ['dragenter', 'dragover'].forEach(eventName => {
-            dropZone.addEventListener(eventName, () => dropZone.classList.add('dragover'), false);
-        });
+    function showToast(msg, isError = false) {
+        const t = $('#toast');
+        t.textContent = msg;
+        t.style.borderColor = isError ? 'var(--accent)' : 'var(--ok)';
+        t.classList.add('show');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => t.classList.remove('show'), 4500);
+    }
 
-        ['dragleave', 'drop'].forEach(eventName => {
-            dropZone.addEventListener(eventName, () => dropZone.classList.remove('dragover'), false);
-        });
+    function fmtData(ts) {
+        if (!ts) return '';
+        return new Date(ts * 1000).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    }
+    function fmtDuracao(seg) {
+        seg = Math.max(0, Math.round(seg));
+        if (seg < 60) return `${seg}s`;
+        const m = Math.floor(seg / 60), s = seg % 60;
+        if (m < 60) return `${m}min ${String(s).padStart(2, '0')}s`;
+        return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}min`;
+    }
+    const semExt = (nome) => nome.replace(/\.[^/.]+$/, '');
 
-        dropZone.addEventListener('drop', handleDrop, false);
-        fileInput.addEventListener('change', function() {
-            handleFiles(this.files);
-        });
+    function baixar(blob, nome) {
+        const url = URL.createObjectURL(blob);
+        const a = Object.assign(document.createElement('a'), { href: url, download: nome });
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
 
-        function handleDrop(e) {
-            const dt = e.dataTransfer;
-            const files = dt.files;
-            handleFiles(files);
-        }
+    // ══════════════════════ abas ══════════════════════
+    const ABAS = ['extrair', 'processar', 'biblioteca', 'perguntar'];
+    let abaAtual = null;
 
-        function handleFiles(files) {
-            if (files.length > 0) {
-                currentFile = files[0];
-                updateFileInfo();
-            }
-        }
+    function abrirAba(nome) {
+        if (!ABAS.includes(nome)) nome = 'extrair';
+        abaAtual = nome;
+        document.querySelectorAll('nav.tabs button').forEach(b =>
+            b.setAttribute('aria-selected', String(b.dataset.tab === nome)));
+        ABAS.forEach(a => { $('#tab-' + a).hidden = a !== nome; });
+        const slot = $(`#tab-${nome} .upload-slot`);
+        if (slot) slot.appendChild($('#upload-block'));
+        $('#upload-block').hidden = !slot;
+        if (location.hash !== '#' + nome) history.replaceState(null, '', '#' + nome);
+        if (nome === 'processar') carregarJobs();
+        if (nome === 'biblioteca') carregarDocs();
+        if (nome === 'perguntar') carregarFiltroDocs();
+    }
+    document.querySelectorAll('nav.tabs button').forEach(b =>
+        b.addEventListener('click', () => abrirAba(b.dataset.tab)));
+    window.addEventListener('hashchange', () => abrirAba(location.hash.slice(1)));
 
-        function updateFileInfo() {
-            if (!currentFile) return;
-            dropZone.style.display = 'none';
-            fileInfo.classList.add('visible');
-            fileName.textContent = currentFile.name;
-            fileSize.textContent = (currentFile.size / (1024 * 1024)).toFixed(2) + ' MB';
-            document.getElementById('results-container').style.display = 'none';
-        }
-
-        function removeFile() {
-            currentFile = null;
-            fileInput.value = '';
-            fileInfo.classList.remove('visible');
-            dropZone.style.display = 'block';
-            document.getElementById('results-container').style.display = 'none';
-        }
-
-        function showToast(msg, isError = false) {
-            const toast = document.getElementById('toast');
-            toast.textContent = msg;
-            toast.style.borderColor = isError ? 'var(--accent)' : 'var(--gn, #a6e3a1)';
-            toast.classList.add('show');
-            setTimeout(() => toast.classList.remove('show'), 4000);
-        }
-
-        function setLoading(isLoading) {
-            const spinner = document.getElementById('process-spinner');
-            const text = document.getElementById('process-text');
-            
-            if (isLoading) {
-                btnProcess.disabled = true;
-                spinner.style.display = 'block';
-                text.textContent = 'Processando...';
-                progressPanel.style.display = 'flex';
-                setProgress(0, 'Preparando upload...');
-            } else {
-                btnProcess.disabled = false;
-                spinner.style.display = 'none';
-                text.textContent = 'Processar Documento';
-                progressPanel.style.display = 'none';
-                setProgress(0, 'Aguardando ação...');
-            }
-        }
-
-        function setProgress(value, message) {
-            progressBar.value = value;
-            progressLabel.textContent = message;
-        }
-
-        async function processDocument() {
-            if (!currentFile) {
-                showToast('Por favor, selecione um arquivo primeiro.', true);
+    // ══════════════════════ status do Ollama ══════════════════════
+    async function checarLLM() {
+        const dot = $('#llm-dot'), txt = $('#llm-text'), pill = $('#llm-pill');
+        try {
+            const r = await fetch('/llm/status');
+            const s = await r.json();
+            if (!s.online) {
+                dot.className = 'dot err'; txt.textContent = 'Ollama offline';
+                pill.title = s.erro || 'Ollama indisponível';
                 return;
             }
+            const faltando = Object.entries(s.modelos).filter(([, m]) => !m.instalado);
+            dot.className = 'dot ' + (faltando.length ? 'warn' : 'ok');
+            txt.textContent = faltando.length ? `Ollama: ${faltando.length} modelo(s) faltando` : 'Ollama online';
+            pill.title = Object.entries(s.modelos)
+                .map(([k, m]) => `${m.instalado ? '✓' : '✗'} ${k}: ${m.nome}`).join('\n')
+                + (faltando.length ? '\n\nInstale com: ollama pull <modelo>' : '');
+        } catch {
+            dot.className = 'dot err'; txt.textContent = 'API sem resposta'; pill.title = '';
+        }
+    }
 
-            const modo = document.getElementById('modo').value;
-            let endpoint = '/extract';
-            if (modo === 'html') endpoint = '/html';
-            if (modo === 'diagnostico') endpoint = '/diagnostico';
+    // ══════════════════════ upload ══════════════════════
+    const dropZone = $('#drop-zone'), fileInput = $('#file-input');
+    let currentFile = null;
 
-            const formData = new FormData();
-            formData.append('arquivo', currentFile);
-            
-            const pgs = document.getElementById('paginas').value;
-            if (pgs.trim() !== '') {
-                formData.append('paginas', pgs);
-            }
+    dropZone.addEventListener('click', () => fileInput.click());
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => {
+        document.body.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); });
+    });
+    ['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.add('dragover')));
+    ['dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.remove('dragover')));
+    dropZone.addEventListener('drop', e => escolherArquivo(e.dataTransfer.files));
+    fileInput.addEventListener('change', () => escolherArquivo(fileInput.files));
+    $('#file-remove').addEventListener('click', () => {
+        currentFile = null; fileInput.value = '';
+        $('#file-info').hidden = true; dropZone.hidden = false;
+        $('#results-container').hidden = true;
+    });
 
-            if (endpoint === '/extract') {
-                formData.append('modo', modo); // 'txt' ou 'blocos'
-            }
+    function escolherArquivo(files) {
+        if (!files || !files.length) return;
+        currentFile = files[0];
+        dropZone.hidden = true;
+        $('#file-info').hidden = false;
+        $('#file-name').textContent = currentFile.name;
+        $('#file-size').textContent = (currentFile.size / (1024 * 1024)).toFixed(2) + ' MB';
+        $('#results-container').hidden = true;
+    }
 
-            setLoading(true);
-            document.getElementById('results-container').style.display = 'none';
+    // ══════════════════════ Extrair ══════════════════════
+    let lastResultBlob = null, lastResultName = 'resultado';
 
-            try {
-                const responseBlob = await new Promise((resolve, reject) => {
-                    const xhr = new XMLHttpRequest();
-                    xhr.open('POST', endpoint);
-                    xhr.responseType = 'blob';
+    function setProgress(value, message) {
+        $('#progress-bar').value = value;
+        $('#progress-label').textContent = message;
+    }
+    function setLoading(on) {
+        $('#btn-process').disabled = on;
+        $('#process-spinner').hidden = !on;
+        $('#process-text').textContent = on ? 'Processando...' : 'Processar documento';
+        $('#progress-panel').hidden = !on;
+        if (on) setProgress(0, 'Preparando upload...');
+    }
 
-                    xhr.upload.onprogress = function(event) {
-                        if (event.lengthComputable) {
-                            const percent = Math.round((event.loaded / event.total) * 70);
-                            setProgress(percent, `Enviando arquivo... ${percent}%`);
-                        }
-                    };
+    function enviarComProgresso(endpoint, formData) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', endpoint);
+            xhr.responseType = 'blob';
+            xhr.upload.onprogress = (e) => {
+                if (!e.lengthComputable) return;
+                const p = Math.round((e.loaded / e.total) * 70);
+                setProgress(p, p >= 70 ? 'Processando no servidor...' : `Enviando arquivo... ${p}%`);
+            };
+            xhr.onload = async () => {
+                if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.response);
+                let msg = `Erro do servidor (${xhr.status})`;
+                try { const d = JSON.parse(await xhr.response.text()); msg = d.detail || msg; } catch {}
+                reject(new Error(typeof msg === 'string' ? msg : JSON.stringify(msg)));
+            };
+            xhr.onerror = () => reject(new Error('Falha de rede ao enviar o arquivo.'));
+            xhr.onabort = () => reject(new Error('Upload cancelado.'));
+            xhr.send(formData);
+        });
+    }
 
-                    xhr.onloadstart = function() {
-                        setProgress(5, 'Iniciando upload...');
-                    };
+    function renderDiagnostico(diag) {
+        const isPdf = diag.tipo === 'pdf';
+        const unidade = isPdf ? 'páginas' : (diag.tipo === 'imagem' ? 'arquivo' : 'células');
+        const metodo = { texto: 'texto direto', ocr: 'leitura óptica (OCR)' }[diag.metodo_recomendado] || 'análise visual';
+        let html = `<div style="padding:1.5rem">
+            <div class="stats">
+                <div class="stat"><div class="k">Tamanho</div><div class="v">${esc(diag.paginas)} ${unidade}</div></div>
+                <div class="stat"><div class="k">Conteúdo</div><div class="v">
+                    ${diag.tem_imagens ? '🖼️ Contém imagens<br>' : ''}${diag.tem_tabelas ? '📊 Contém tabelas<br>' : ''}
+                    ${!diag.tem_imagens && !diag.tem_tabelas ? '📝 Apenas texto' : ''}</div></div>
+                ${isPdf ? `<div class="stat"><div class="k">Texto</div><div class="v">
+                    ${diag.texto_extraivel ? '✅ Digital nativo' : '❌ Não copiável'}
+                    ${diag.parece_scan ? '<br>⚠️ Parece escaneado' : ''}</div></div>` : ''}
+            </div>
+            <div class="callout">
+                💡 Será lido com <strong>${metodo}</strong>.
+                ${diag.tem_imagens
+                    ? 'Como há imagens, use <strong>Extrair para LLM (blocos JSON)</strong>, que mantém as figuras, ou <strong>Processar com IA</strong> com “Descrever figuras”.'
+                    : 'Sem imagens: <strong>Extrair texto simples</strong> dá a leitura mais limpa.'}
+            </div>`;
+        const meta = Object.entries(diag.metadados || {}).filter(([k, v]) => k !== 'paginas_total' && v);
+        if (meta.length) {
+            html += `<h3 class="muted" style="font-size:1rem;margin-bottom:0.6rem">Metadados</h3><table class="meta">`
+                + meta.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('') + '</table>';
+        }
+        return html + '</div>';
+    }
 
-                    xhr.onload = function() {
-                        if (xhr.status >= 200 && xhr.status < 300) {
-                            resolve(xhr.response);
-                        } else {
-                            const contentType = xhr.getResponseHeader('content-type') || '';
-                            if (contentType.includes('application/json')) {
-                                xhr.response.text().then(text => {
-                                    try {
-                                        const data = JSON.parse(text);
-                                        reject(new Error(data.detail || data.message || `Erro do servidor (${xhr.status})`));
-                                    } catch (e) {
-                                        reject(new Error(`Erro do servidor (${xhr.status})`));
-                                    }
-                                });
-                            } else {
-                                reject(new Error(`Erro do servidor (${xhr.status})`));
-                            }
-                        }
-                    };
+    async function processDocument() {
+        if (!currentFile) return showToast('Selecione um arquivo primeiro.', true);
+        const modo = $('#modo').value;
+        const endpoint = { html: '/html', diagnostico: '/diagnostico' }[modo] || '/extract';
+        const fd = new FormData();
+        fd.append('arquivo', currentFile);
+        const pgs = $('#paginas').value.trim();
+        if (pgs) fd.append('paginas', pgs);
+        if (endpoint === '/extract') fd.append('modo', modo);
 
-                    xhr.onerror = function() {
-                        reject(new Error('Falha de rede ao enviar o arquivo.'));
-                    };
+        setLoading(true);
+        $('#results-container').hidden = true;
+        try {
+            const blob = await enviarComProgresso(endpoint, fd);
+            const content = $('#result-content');
+            content.innerHTML = '';
+            const base = semExt(currentFile.name);
 
-                    xhr.onabort = function() {
-                        reject(new Error('Upload abortado.'));
-                    };
-
-                    xhr.onloadend = function() {
-                        if (xhr.status >= 200 && xhr.status < 300) {
-                            setProgress(90, 'Processando no servidor...');
-                        }
-                    };
-
-                    xhr.send(formData);
-                });
-
-                if (!responseBlob) {
-                    throw new Error('Resposta vazia do servidor.');
-                }
-
-                const resultContainer = document.getElementById('results-container');
-                const contentDiv = document.getElementById('result-content');
-                contentDiv.innerHTML = ''; // Clear previous
-
-                const contentType = responseBlob.type || 'application/octet-stream';
-
-                if (endpoint === '/html') {
-                    const htmlText = await responseBlob.text();
-                    lastResultBlob = new Blob([htmlText], { type: 'text/html' });
-                    lastResultName = currentFile.name.replace(/\.[^/.]+$/, '') + '.html';
-                    const iframe = document.createElement('iframe');
-                    contentDiv.appendChild(iframe);
-                    iframe.contentWindow.document.open();
-                    iframe.contentWindow.document.write(htmlText);
-                    iframe.contentWindow.document.close();
-                } else if (endpoint === '/diagnostico') {
-                    const text = await responseBlob.text();
-                    const diag = JSON.parse(text);
-                    const isPdf = diag.tipo === 'pdf';
-                    const recMethod = diag.metodo_recomendado === 'texto' ? 'Texto Direto' : 
-                                      (diag.metodo_recomendado === 'ocr' ? 'Leitura Óptica (OCR)' : 'Análise Visual');
-                    const recFormat = diag.formato_recomendado === 'blocos' ? 'Blocos JSON (Preserva Imagens)' : 'Texto Simples (TXT)';
-                    let htmlDiag = `
-                        <div style="padding: 2rem; color: var(--text-main);">
-                            <h2 style="color: var(--primary); margin-bottom: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.5rem;">Relatório de Diagnóstico</h2>
-                            
-                            <div style="display: flex; gap: 1rem; margin-bottom: 2rem; flex-wrap: wrap;">
-                                <div style="background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border); border-radius: 8px; padding: 1rem; flex: 1; min-width: 200px;">
-                                    <div style="font-size: 0.8rem; color: var(--text-muted);">Tamanho</div>
-                                    <div style="font-size: 1.5rem; font-weight: 600;">${diag.paginas} ${isPdf ? 'Páginas' : (diag.tipo === 'imagem' ? 'Arquivo' : 'Células')}</div>
-                                </div>
-                                <div style="background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border); border-radius: 8px; padding: 1rem; flex: 1; min-width: 200px;">
-                                    <div style="font-size: 0.8rem; color: var(--text-muted);">Conteúdo</div>
-                                    <div style="font-size: 1rem; margin-top: 0.2rem;">
-                                        ${diag.tem_imagens ? '🖼️ Contém Imagens<br>' : ''}
-                                        ${diag.tem_tabelas ? '📊 Contém Tabelas<br>' : ''}
-                                        ${!diag.tem_imagens && !diag.tem_tabelas ? '📝 Apenas Texto' : ''}
-                                    </div>
-                                </div>
-                                ${isPdf ? `
-                                <div style="background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border); border-radius: 8px; padding: 1rem; flex: 1; min-width: 200px;">
-                                    <div style="font-size: 0.8rem; color: var(--text-muted);">Saúde do Arquivo</div>
-                                    <div style="font-size: 1rem; margin-top: 0.2rem;">
-                                        ${diag.texto_extraivel ? '✅ Texto Digital Nativo' : '❌ Não copiável'}<br>
-                                        ${diag.parece_scan ? '⚠️ Documento Escaneado' : ''}
-                                    </div>
-                                </div>
-                                ` : ''}
-                            </div>
-
-                            <div style="background: rgba(56, 189, 248, 0.1); border-left: 4px solid var(--primary); padding: 1.5rem; border-radius: 0 8px 8px 0; margin-bottom: 2rem;">
-                                <h3 style="color: var(--primary); margin-bottom: 0.8rem; font-size: 1.1rem;">💡 Ação Recomendada</h3>
-                                <ul style="margin-left: 1.5rem; line-height: 1.7;">
-                                    <li><strong>Motor Ideal:</strong> O arquivo será lido com <strong>${recMethod}</strong>.</li>
-                                    ${diag.tem_imagens ? 
-                                    '<li><strong>Formato Ideal:</strong> Como o arquivo <strong>possui imagens</strong>, selecione a ação <strong>Extrair para LLM (Blocos JSON)</strong>. Esta é a única opção que preserva os gráficos e fotos para a Inteligência Artificial.</li>' : 
-                                    '<li><strong>Formato Ideal:</strong> Como o arquivo <strong>não possui imagens</strong>, selecione a ação <strong>Extrair Texto Simples</strong> para uma leitura mais limpa e direta.</li>'}
-                                </ul>
-                            </div>
-                    `;
-
-                    if (diag.metadados && Object.keys(diag.metadados).length > 0) {
-                        htmlDiag += `
-                            <h3 style="color: var(--text-muted); font-size: 1rem; margin-bottom: 1rem;">Metadados do Arquivo</h3>
-                            <table style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
-                        `;
-                        for (const [key, value] of Object.entries(diag.metadados)) {
-                            if (key !== 'paginas_total' && value) {
-                                htmlDiag += `
-                                    <tr style="border-bottom: 1px solid var(--glass-border);">
-                                        <td style="padding: 0.8rem; color: var(--primary); width: 30%; font-weight: 600;">${key}</td>
-                                        <td style="padding: 0.8rem;">${value}</td>
-                                    </tr>
-                                `;
-                            }
-                        }
-                        htmlDiag += `</table>`;
-                    }
-
-                    htmlDiag += `</div>`;
-
-                    contentDiv.innerHTML = htmlDiag;
-
-                    const rawJson = JSON.stringify(diag, null, 2);
-                    lastResultBlob = new Blob([rawJson], { type: 'application/json' });
-                    lastResultName = currentFile.name.replace(/\.[^/.]+$/, "") + "_diagnostico.json";
+            if (endpoint === '/html') {
+                const html = await blob.text();
+                lastResultBlob = new Blob([html], { type: 'text/html' });
+                lastResultName = base + '.html';
+                const iframe = document.createElement('iframe');
+                iframe.setAttribute('sandbox', '');
+                iframe.srcdoc = html;
+                content.appendChild(iframe);
+            } else if (endpoint === '/diagnostico') {
+                const diag = JSON.parse(await blob.text());
+                content.innerHTML = renderDiagnostico(diag);
+                lastResultBlob = new Blob([JSON.stringify(diag, null, 2)], { type: 'application/json' });
+                lastResultName = base + '_diagnostico.json';
+            } else {
+                const texto = await blob.text();
+                const pre = document.createElement('pre');
+                if ((blob.type || '').includes('json')) {
+                    const fmt = JSON.stringify(JSON.parse(texto), null, 2);
+                    lastResultBlob = new Blob([fmt], { type: 'application/json' });
+                    lastResultName = base + '_resultado.json';
+                    pre.textContent = fmt;
                 } else {
-                    let text;
-                    if (contentType.includes('application/json')) {
-                        text = await responseBlob.text();
-                        const json = JSON.parse(text);
-                        lastResultBlob = new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' });
-                        lastResultName = currentFile.name.replace(/\.[^/.]+$/, '') + '_resultado.json';
-                        const pre = document.createElement('pre');
-                        pre.textContent = JSON.stringify(json, null, 2);
-                        contentDiv.appendChild(pre);
-                    } else {
-                        text = await responseBlob.text();
-                        lastResultBlob = new Blob([text], { type: 'text/plain' });
-                        lastResultName = currentFile.name.replace(/\.[^/.]+$/, '') + '.txt';
-                        const pre = document.createElement('pre');
-                        pre.textContent = text;
-                        contentDiv.appendChild(pre);
-                    }
+                    lastResultBlob = new Blob([texto], { type: 'text/plain' });
+                    lastResultName = base + '.txt';
+                    pre.textContent = texto;
                 }
-
-                setProgress(100, 'Concluído.');
-                resultContainer.style.display = 'block';
-                showToast('Processamento concluído com sucesso!');
-                setTimeout(() => { resultContainer.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 100);
-            } catch (error) {
-                console.error(error);
-                showToast(error.message, true);
-            } finally {
-                setLoading(false);
+                content.appendChild(pre);
             }
+            setProgress(100, 'Concluído.');
+            $('#results-container').hidden = false;
+            showToast('Processamento concluído.');
+            setTimeout(() => $('#results-container').scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+        } catch (e) {
+            console.error(e);
+            showToast(e.message, true);
+        } finally {
+            setLoading(false);
         }
+    }
+    $('#btn-process').addEventListener('click', processDocument);
+    $('#btn-download').addEventListener('click', () => lastResultBlob && baixar(lastResultBlob, lastResultName));
 
-        function downloadResult() {
-            if (!lastResultBlob) return;
-            const url = window.URL.createObjectURL(lastResultBlob);
-            const a = document.createElement('a');
-            a.style.display = 'none';
-            a.href = url;
-            a.download = lastResultName;
-            document.body.appendChild(a);
-            a.click();
-            window.URL.revokeObjectURL(url);
-            document.body.removeChild(a);
+    // ══════════════════════ Processar com IA (jobs) ══════════════════════
+    const ETAPAS = {
+        extracao: 'Extração', figuras: 'Descrição de figuras', enriquecimento: 'Enriquecimento',
+        resumo: 'Resumo', embeddings: 'Embeddings', indexacao: 'Indexação',
+    };
+    const ESTADOS = {
+        na_fila: ['Na fila', 'warn'], executando: ['Processando', 'run'], concluido: ['Concluído', 'ok'],
+        erro: ['Erro', 'err'], interrompido: ['Interrompido', 'err'],
+    };
+    let pollJobs = null;
+
+    async function iniciarJob() {
+        if (!currentFile) return showToast('Selecione um arquivo primeiro.', true);
+        const fd = new FormData();
+        fd.append('arquivo', currentFile);
+        const pgs = $('#j-paginas').value.trim();
+        if (pgs) fd.append('paginas', pgs);
+        fd.append('max_tokens', $('#j-tokens').value || '800');
+        fd.append('idioma', $('#j-idioma').value.trim() || 'português');
+        fd.append('descrever_figuras', $('#j-figuras').checked);
+        fd.append('enriquecer', $('#j-enriquecer').checked);
+        fd.append('resumo', $('#j-resumo').checked);
+        fd.append('embeddings', $('#j-embeddings').checked);
+        fd.append('indexar', $('#j-indexar').checked);
+
+        $('#btn-job').disabled = true; $('#job-spinner').hidden = false;
+        try {
+            await api('/jobs', { method: 'POST', body: fd });
+            showToast('Processamento iniciado.');
+            await carregarJobs();
+        } catch (e) {
+            showToast(e.message, true);
+        } finally {
+            $('#btn-job').disabled = false; $('#job-spinner').hidden = true;
         }
+    }
+    $('#btn-job').addEventListener('click', iniciarJob);
+    // "Resumo" depende de "Enriquecer" (o backend liga sozinho; aqui só refletimos)
+    $('#j-resumo').addEventListener('change', e => { if (e.target.checked) $('#j-enriquecer').checked = true; });
+    $('#j-enriquecer').addEventListener('change', e => { if (!e.target.checked) $('#j-resumo').checked = false; });
+
+    function renderJob(j) {
+        const [rotulo, cls] = ESTADOS[j.estado] || [j.estado, ''];
+        const ativo = j.estado === 'na_fila' || j.estado === 'executando';
+        const fim = j.concluido_em || j.atualizado_em;
+        const tempo = j.iniciado_em ? fmtDuracao((ativo ? Date.now() / 1000 : fim) - j.iniciado_em) : '';
+        let corpo = '';
+        if (j.estado === 'executando' && j.etapa) {
+            const pct = j.total ? Math.round(100 * j.feito / j.total) : 0;
+            corpo = `<div class="job-progress">
+                <div class="small"><strong>${esc(ETAPAS[j.etapa] || j.etapa)}</strong>
+                    <span class="muted">${j.total ? `${j.feito}/${j.total} · ${pct}%` : ''}</span></div>
+                <progress value="${j.feito || 0}" max="${j.total || 1}"></progress></div>`;
+        }
+        const feitas = (j.etapas_concluidas || []).map(e => `<span class="tag ok">✓ ${esc(ETAPAS[e] || e)}</span>`).join('');
+        let acoes = '';
+        if (j.estado === 'concluido') {
+            acoes = `<div class="card-actions">
+                <a class="btn btn-secondary btn-sm" href="/jobs/${esc(j.id)}/resultado">⬇️ JSON completo</a>
+                <a class="btn btn-secondary btn-sm" href="/jobs/${esc(j.id)}/resultado?formato=jsonl" download="${esc(semExt(j.arquivo || 'resultado'))}.jsonl">⬇️ Trechos (JSONL)</a>
+                <button class="btn btn-secondary btn-sm" data-goto="biblioteca">📚 Ver na biblioteca</button></div>`;
+        }
+        return `<div class="card">
+            <div class="card-head">
+                <div style="min-width:0"><div class="card-title">${esc(j.arquivo)}</div>
+                    <div class="card-sub">${fmtData(j.criado_em)}${tempo ? ' · ' + tempo : ''}</div></div>
+                <span class="tag ${cls}">${esc(rotulo)}</span>
+            </div>
+            ${corpo}
+            ${feitas ? `<div class="tags">${feitas}</div>` : ''}
+            ${j.erro ? `<div class="err-text">${esc(j.erro)}</div>` : ''}
+            ${acoes}
+        </div>`;
+    }
+
+    async function carregarJobs() {
+        const lista = $('#jobs-list');
+        try {
+            const { jobs } = await api('/jobs');
+            const ativos = jobs.filter(j => j.estado === 'na_fila' || j.estado === 'executando').length;
+            const badge = $('#jobs-ativos');
+            badge.hidden = !ativos; badge.textContent = ativos;
+            lista.innerHTML = jobs.length ? jobs.map(renderJob).join('')
+                : '<div class="empty">Nenhum processamento ainda. Envie um arquivo acima.</div>';
+            clearTimeout(pollJobs);
+            if (ativos) pollJobs = setTimeout(carregarJobs, abaAtual === 'processar' ? 2000 : 10000);
+        } catch (e) {
+            lista.innerHTML = `<div class="empty">Não foi possível carregar: ${esc(e.message)}</div>`;
+        }
+    }
+    $('#btn-jobs-refresh').addEventListener('click', carregarJobs);
+    $('#jobs-list').addEventListener('click', e => {
+        const b = e.target.closest('[data-goto]');
+        if (b) abrirAba(b.dataset.goto);
+    });
+
+    // ══════════════════════ Biblioteca ══════════════════════
+    let docsCache = [];
+    let docSelecionado = null;
+
+    async function buscarDocs() {
+        const { documentos } = await api('/indice/documentos');
+        docsCache = documentos;
+        return documentos;
+    }
+
+    async function carregarDocs() {
+        const lista = $('#docs-list');
+        try {
+            const docs = await buscarDocs();
+            if (!docs.length) {
+                lista.innerHTML = '<div class="empty">Nenhum documento indexado. Use <strong>Processar com IA</strong> para adicionar.</div>';
+                $('#doc-detail').hidden = true;
+                return;
+            }
+            lista.innerHTML = docs.map(d => `
+                <div class="card clickable ${d.doc_id === docSelecionado ? 'selected' : ''}" data-doc="${esc(d.doc_id)}" tabindex="0">
+                    <div class="card-head">
+                        <div style="min-width:0"><div class="card-title">${esc(d.titulo || d.nome)}</div>
+                            <div class="card-sub">${esc(d.nome)} · indexado em ${fmtData(d.indexado_em)}</div></div>
+                    </div>
+                    <div class="tags">
+                        <span class="tag">${esc((d.tipo || '').toUpperCase())}</span>
+                        ${d.total_paginas ? `<span class="tag">${d.total_paginas} pág.</span>` : ''}
+                        <span class="tag">${d.total_chunks} trechos</span>
+                        ${d.tem_resumo ? '<span class="tag ok">resumo</span>' : ''}
+                        ${d.modelo_embedding ? '<span class="tag ok">busca semântica</span>' : '<span class="tag warn">só busca por palavras</span>'}
+                    </div>
+                </div>`).join('');
+            if (docSelecionado && !docs.some(d => d.doc_id === docSelecionado)) {
+                docSelecionado = null; $('#doc-detail').hidden = true;
+            }
+        } catch (e) {
+            lista.innerHTML = `<div class="empty">Não foi possível carregar: ${esc(e.message)}</div>`;
+        }
+    }
+    $('#btn-docs-refresh').addEventListener('click', carregarDocs);
+
+    function abrirDocDoEvento(e) {
+        const c = e.target.closest('[data-doc]');
+        if (!c || (e.type === 'keydown' && e.key !== 'Enter')) return;
+        abrirDoc(c.dataset.doc);
+    }
+    $('#docs-list').addEventListener('click', abrirDocDoEvento);
+    $('#docs-list').addEventListener('keydown', abrirDocDoEvento);
+
+    function renderTopicos(t) {
+        return t && t.length ? `<div class="tags">${t.map(x => `<span class="tag">${esc(x)}</span>`).join('')}</div>` : '';
+    }
+
+    async function abrirDoc(docId) {
+        docSelecionado = docId;
+        document.querySelectorAll('#docs-list .card').forEach(c =>
+            c.classList.toggle('selected', c.dataset.doc === docId));
+        const painel = $('#doc-detail');
+        painel.hidden = false;
+        painel.innerHTML = '<div class="empty">Carregando...</div>';
+        try {
+            const d = await api('/indice/documentos/' + encodeURIComponent(docId));
+            const r = d.resumo;
+            let html = `<div class="result-header">
+                    <h2 class="panel-title" style="margin:0">${esc(d.titulo || d.nome)}</h2>
+                    <div class="card-actions" style="margin:0">
+                        <button class="btn btn-secondary btn-sm" id="doc-ask">💬 Perguntar sobre este</button>
+                        <button class="btn btn-secondary btn-sm btn-danger" id="doc-del">Remover</button>
+                    </div>
+                </div>`;
+            if (!r) {
+                html += '<div class="callout warn">Este documento foi processado sem resumo. Reprocesse com “Resumo hierárquico” ligado para vê-lo aqui.</div>';
+            } else {
+                const docR = r.documento || {};
+                html += `<div class="summary-doc">${esc(docR.resumo) || '<span class="muted">Sem resumo geral.</span>'}</div>
+                    ${renderTopicos(docR.topicos)}
+                    <h3 class="muted" style="font-size:1rem;margin:1.5rem 0 0.8rem">Capítulos</h3>`;
+                html += (r.capitulos || []).map(c => {
+                    let secs = (c.secoes || []).filter(s => s.titulo !== c.titulo);
+                    // capítulo sem subseções: a única "seção" repete o resumo do capítulo
+                    if (secs.length === 1 && secs[0].titulo === '(abertura do capítulo)') secs = [];
+                    return `
+                    <details class="cap">
+                        <summary>${esc(c.titulo)} ${secs.length ? `<span class="muted small">${secs.length} seç${secs.length === 1 ? 'ão' : 'ões'}</span>` : ''}</summary>
+                        <div class="cap-body">
+                            <div>${esc(c.resumo) || '<span class="muted">—</span>'}</div>
+                            ${secs.map(s => `
+                                <div class="sec"><div class="sec-title">${esc(s.titulo)}</div>
+                                    <div class="small" style="margin-top:0.2rem">${esc(s.resumo) || '<span class="muted">—</span>'}</div></div>`).join('')}
+                        </div>
+                    </details>`;
+                }).join('');
+                if (r.modelo) html += `<p class="muted small" style="margin-top:1rem">Resumos gerados por ${esc(r.modelo)}.</p>`;
+            }
+            painel.innerHTML = html;
+            $('#doc-ask').addEventListener('click', () => { abrirAba('perguntar'); $('#q-doc').value = docId; $('#q-texto').focus(); });
+            const del = $('#doc-del');
+            del.addEventListener('click', async () => {
+                if (del.dataset.confirm !== '1') {
+                    del.dataset.confirm = '1'; del.textContent = 'Confirmar remoção?';
+                    setTimeout(() => { if (del.isConnected) { del.dataset.confirm = ''; del.textContent = 'Remover'; } }, 4000);
+                    return;
+                }
+                try {
+                    await api('/indice/documentos/' + encodeURIComponent(docId), { method: 'DELETE' });
+                    showToast('Documento removido da biblioteca.');
+                    docSelecionado = null; painel.hidden = true;
+                    carregarDocs();
+                } catch (e) { showToast(e.message, true); }
+            });
+            setTimeout(() => painel.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+        } catch (e) {
+            painel.innerHTML = `<div class="empty">Não foi possível abrir: ${esc(e.message)}</div>`;
+        }
+    }
+
+    // ══════════════════════ Perguntar ══════════════════════
+    let tipoConsulta = 'perguntar';
+
+    async function carregarFiltroDocs() {
+        const sel = $('#q-doc'), atual = sel.value;
+        try {
+            const docs = await buscarDocs();
+            sel.innerHTML = '<option value="">Todos os documentos</option>'
+                + docs.map(d => `<option value="${esc(d.doc_id)}">${esc(d.titulo || d.nome)}</option>`).join('');
+            sel.value = docs.some(d => d.doc_id === atual) ? atual : '';
+        } catch { /* índice indisponível: o erro aparece ao consultar */ }
+    }
+
+    document.querySelectorAll('.segmented button').forEach(b => b.addEventListener('click', () => {
+        tipoConsulta = b.dataset.q;
+        document.querySelectorAll('.segmented button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        const busca = tipoConsulta === 'buscar';
+        $('#q-modo-group').hidden = !busca;
+        $('#q-label').textContent = busca ? 'O que procurar' : 'Pergunta';
+        $('#ask-text').textContent = busca ? 'Buscar' : 'Perguntar';
+        $('#q-k').value = busca ? 8 : 6;
+        $('#q-k').max = busca ? 50 : 20;
+    }));
+
+    function localDoTrecho(t) {
+        const pags = t.paginas || [];
+        const p = pags.length ? (pags.length > 1 ? `pp. ${pags[0]}–${pags[pags.length - 1]}` : `p. ${pags[0]}`) : '';
+        return [(t.secao || []).join(' › '), p].filter(Boolean).join(' · ');
+    }
+
+    function renderTrecho(t, n, cited) {
+        const texto = t.trecho ?? t.texto ?? '';
+        const longo = texto.length > 420;
+        return `<div class="card source ${cited ? 'cited' : ''}" id="fonte-${n}">
+            <div class="card-head"><div style="min-width:0">
+                <span class="source-n">${n}</span><strong>${esc(t.documento || t.doc_titulo || t.doc_nome)}</strong>
+                <div class="card-sub">${esc(localDoTrecho(t))}</div></div>
+                <div class="tags" style="margin:0">
+                    ${t.tipo && t.tipo !== 'texto' ? `<span class="tag">${esc(t.tipo)}</span>` : ''}
+                    ${cited === false ? '<span class="tag">não citado</span>' : ''}
+                </div></div>
+            <div class="snippet ${longo ? 'clamp' : ''}">${esc(texto)}</div>
+            ${longo ? '<button class="linklike" data-expand>Mostrar mais</button>' : ''}
+        </div>`;
+    }
+
+    async function consultar() {
+        const pergunta = $('#q-texto').value.trim();
+        if (pergunta.length < 2) return showToast('Escreva a pergunta primeiro.', true);
+        const docId = $('#q-doc').value;
+        const k = Number($('#q-k').value) || 6;
+        const corpo = { pergunta, k, ...(docId ? { doc_ids: [docId] } : {}) };
+        const out = $('#q-result');
+        const btn = $('#btn-ask');
+        btn.disabled = true; $('#ask-spinner').hidden = false;
+        out.hidden = false;
+        const t0 = Date.now();
+        out.innerHTML = `<div class="empty"><span id="q-espera">${tipoConsulta === 'buscar' ? 'Buscando' : 'Pensando'}... 0s</span></div>`;
+        const relogio = setInterval(() => {
+            const el = $('#q-espera');
+            if (el) el.textContent = `${tipoConsulta === 'buscar' ? 'Buscando' : 'Pensando'}... ${fmtDuracao((Date.now() - t0) / 1000)}`;
+        }, 1000);
+
+        try {
+            if (tipoConsulta === 'buscar') {
+                const { resultados } = await postJSON('/buscar', { ...corpo, modo: $('#q-modo').value });
+                out.innerHTML = `<h2 class="panel-title">${resultados.length} trecho(s) encontrado(s)</h2>`
+                    + (resultados.length ? `<div class="list">${resultados.map((t, i) => renderTrecho(t, i + 1)).join('')}</div>`
+                                         : '<div class="empty">Nada encontrado. Tente outras palavras.</div>');
+            } else {
+                const r = await postJSON('/perguntar', corpo);
+                const link = (n) => `<a class="cite" href="#fonte-${n}" data-cite="${n}">${n}</a>`;
+                let resposta = esc(r.resposta).replace(/\[(\d+)\]/g, (m, n) =>
+                    r.fontes.some(f => f.n === Number(n)) ? link(n) : m);
+                // o modelo às vezes devolve as citações só na lista, sem [n] no texto
+                if (!/data-cite/.test(resposta)) {
+                    const citadas = r.fontes.filter(f => f.citada).map(f => link(f.n));
+                    if (citadas.length) resposta += ' ' + citadas.join('');
+                }
+                out.innerHTML = `
+                    ${r.suficiente ? '' : '<div class="callout warn">⚠️ Os trechos encontrados não bastam para uma resposta completa.</div>'}
+                    <div class="answer">${resposta}</div>
+                    <p class="muted small" style="margin-top:1rem">${esc(r.modelo)} · ${fmtDuracao((Date.now() - t0) / 1000)}</p>
+                    ${r.fontes.length ? `<h3 class="muted" style="font-size:1rem;margin:1.5rem 0 0.8rem">Fontes</h3>
+                    <div class="list">${r.fontes.map(f => renderTrecho(f, f.n, f.citada)).join('')}</div>` : ''}`;
+            }
+        } catch (e) {
+            out.innerHTML = `<div class="callout warn">${esc(e.message)}</div>`;
+        } finally {
+            clearInterval(relogio);
+            btn.disabled = false; $('#ask-spinner').hidden = true;
+        }
+    }
+    $('#btn-ask').addEventListener('click', consultar);
+    $('#q-texto').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) consultar(); });
+    $('#q-result').addEventListener('click', e => {
+        const cite = e.target.closest('[data-cite]');
+        if (cite) {
+            e.preventDefault();
+            const alvo = $('#fonte-' + cite.dataset.cite);
+            alvo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            alvo.classList.remove('flash'); void alvo.offsetWidth; alvo.classList.add('flash');
+        }
+        const mais = e.target.closest('[data-expand]');
+        if (mais) {
+            const s = mais.previousElementSibling;
+            const fechado = s.classList.toggle('clamp');
+            mais.textContent = fechado ? 'Mostrar mais' : 'Mostrar menos';
+        }
+    });
+
+    // ══════════════════════ início ══════════════════════
+    abrirAba(location.hash.slice(1));
+    checarLLM();
+    setInterval(checarLLM, 30000);
+    if (abaAtual !== 'processar') carregarJobs();  // atualiza o contador de jobs ativos
     </script>
 </body>
 </html>

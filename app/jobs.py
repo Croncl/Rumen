@@ -59,6 +59,23 @@ def status(job_id: str) -> Optional[dict]:
     return s
 
 
+def listar(limite: int = 50) -> list:
+    """Jobs mais recentes primeiro."""
+    raiz = DATA_DIR / "jobs"
+    if not raiz.is_dir():
+        return []
+    todos = []
+    for pasta in raiz.iterdir():
+        try:
+            s = status(pasta.name)
+        except (ValueError, json.JSONDecodeError):
+            continue
+        if s:
+            todos.append(s)
+    todos.sort(key=lambda s: s.get("criado_em", 0), reverse=True)
+    return todos[:limite]
+
+
 def caminho_resultado(job_id: str) -> Path:
     return _dir(job_id) / "resultado.json"
 
