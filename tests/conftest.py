@@ -3,6 +3,14 @@ import json
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def config_isolada(tmp_path, monkeypatch):
+    """Nenhum teste lê ou grava a configuração real (chaves de API, ordem de provedores)."""
+    monkeypatch.setenv("RUMEN_CONFIG", str(tmp_path / "config.json"))
+    for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+
+
 def _paragrafo(n: int, palavras: int = 60) -> str:
     return " ".join(f"palavra{n}_{i}" for i in range(palavras)) + "."
 

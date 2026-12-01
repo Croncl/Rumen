@@ -121,7 +121,11 @@ Na saída `txt`, as tabelas vêm entre `[INÍCIO CSV - TABELA ...]` e `[FIM CSV 
 uvicorn app.main:app --reload                    # http://localhost:8000  (outra porta: --port 8001)
 ```
 
-Interface web em `/`, documentação interativa (Swagger) em `/docs`.
+Interface web em `/`, documentação interativa (Swagger) em `/docs`. A interface tem quatro abas:
+
+- **📄 Extrair**: gera a saída de sempre (HTML, blocos JSON para LLM, texto ou diagnóstico), com a opção *Fórmulas em LaTeX*. Em *Também processar com IA*, dá para marcar biblioteca, enriquecimento, resumo e figuras. A saída fica pronta na hora, e a IA continua em segundo plano, com o progresso na mesma aba. Com nada marcado, o comportamento é o de antes.
+- **📚 Biblioteca** e **💬 Perguntar**: documentos indexados e perguntas com citações.
+- **⚙️ Configurações**: chaves de API e a ordem dos provedores de cada tarefa ([detalhes](#-apis-externas-e-fallback)).
 
 | Método | Rota | Descrição |
 |---|---|---|
@@ -133,6 +137,7 @@ Interface web em `/`, documentação interativa (Swagger) em `/docs`.
 | `POST` | `/figuras` | Figuras em ZIP ou JSON |
 | `POST` | `/tabelas` | Tabelas (PDF; `tabelas_ocr=true` para OCR) |
 | `POST` | `/ingest` | Documento + chunks para RAG (JSON ou JSONL) |
+| `GET`/`PUT` | `/config` · `POST /config/testar` | Provedores, chaves e ordem de uso por tarefa |
 | `POST` | `/jobs` · `GET /jobs/{id}` · `GET /jobs/{id}/resultado` | Ingestão com LLM em segundo plano |
 | `GET` | `/llm/status` | Ollama e modelos instalados |
 | `POST` | `/buscar` · `/perguntar` | Busca híbrida e perguntas com citações |
@@ -262,7 +267,7 @@ com KaTeX.
 
 O tamanho máximo de upload é configurável com `RUMEN_MAX_UPLOAD_MB` (padrão: 200).
 
-## 🤖 Enriquecimento com LLMs locais (Ollama)
+## 🤖 Enriquecimento com LLMs (local ou APIs externas)
 
 Etapas opcionais sobre a ingestão. O texto original dos chunks **nunca é reescrito**: o LLM só acrescenta campos.
 
@@ -288,7 +293,36 @@ curl http://localhost:8000/llm/status                   # Ollama e modelos insta
 
 - Todas as respostas passam por **cache em SQLite**, com chave por modelo, versão do prompt e entrada. Reprocessar o mesmo arquivo é quase instantâneo.
 - O processamento para após 3 falhas seguidas (Ollama fora do ar, por exemplo) e verifica os modelos **antes** de começar.
-- Os modelos são configuráveis por variável de ambiente: `OLLAMA_URL`, `RUMEN_MODELO_TEXTO`, `RUMEN_MODELO_RESUMO`, `RUMEN_MODELO_VISAO`, `RUMEN_MODELO_EMBED`, `RUMEN_CACHE`, `RUMEN_DATA_DIR`.
+- Os modelos locais padrão são configuráveis por variável de ambiente: `OLLAMA_URL`, `RUMEN_MODELO_TEXTO`, `RUMEN_MODELO_RESUMO`, `RUMEN_MODELO_VISAO`, `RUMEN_MODELO_EMBED`, `RUMEN_CACHE`, `RUMEN_DATA_DIR`.
+
+### ☁️ APIs externas e fallback
+
+Além do Ollama, cada tarefa pode usar APIs externas compatíveis com OpenAI:
+
+| Provedor | Variável | Grátis? | Modelo sugerido |
+|---|---|---|---|
+| Groq | `GROQ_API_KEY` | sim | `openai/gpt-oss-120b` |
+| Google Gemini | `GEMINI_API_KEY` | sim | `gemini-3.5-flash-lite` (também descreve figuras) |
+| OpenRouter | `OPENROUTER_API_KEY` | sim, com restrição (50 req/dia) | `openrouter/free` |
+| DeepSeek | `DEEPSEEK_API_KEY` | não | `deepseek-flash` |
+| Hugging Face | `HF_TOKEN` | não (exige créditos) | `openai/gpt-oss-120b` |
+
+As cotas gratuitas mudam com frequência. Confira as da sua conta no painel de cada provedor.
+
+- **Ordem por tarefa.** *Enriquecer trechos*, *Resumo*, *Descrever figuras* e *Perguntas* têm, cada uma, uma lista ordenada de provedor e modelo. A chamada vai para o primeiro da lista. Se ele falhar (cota esgotada, HTTP 429, fora do ar, JSON inválido), passa para o próximo. Um provedor sem chave é pulado. Depois de um 429, o provedor fica em pausa pelo tempo do `Retry-After`.
+- **Padrão: só local.** Sem configuração, tudo roda no Ollama, como antes. O botão *Usar APIs gratuitas* aplica a ordem Groq → Gemini → OpenRouter → Ollama.
+- **Privacidade.** Com uma API externa na lista, o texto dos trechos (e as imagens, em *Descrever figuras*) é enviado ao provedor.
+- **Chaves.** Podem vir de variável de ambiente (o `docker-compose.yml` repassa as do host) ou ser gravadas pela aba Configurações em `RUMEN_DATA_DIR/config.json`, com permissão 600. A variável de ambiente tem precedência. A API nunca devolve as chaves.
+- **Embeddings ficam no Ollama** (`bge-m3`). Trocar o modelo exigiria reindexar a biblioteca, e a maioria das APIs gratuitas não oferece embeddings.
+- Cada trecho registra qual provedor respondeu (`enriquecimento.modelo`, por exemplo `groq:openai/gpt-oss-120b`), e o cache guarda as respostas por provedor e modelo.
+
+```bash
+curl localhost:8000/config                                    # provedores e ordem (sem as chaves)
+curl -X PUT localhost:8000/config -H "Content-Type: application/json" \
+     -d '{"chaves": {"groq": "gsk_..."}, "tarefas": {"texto": [{"provedor": "groq", "modelo": "openai/gpt-oss-120b"}, {"provedor": "ollama", "modelo": "qwen3.5:4b"}]}}'
+curl -X POST localhost:8000/config/testar -H "Content-Type: application/json" \
+     -d '{"provedor": "groq", "modelo": "openai/gpt-oss-120b"}'
+```
 
 ## 🔎 RAG: busca e perguntas com citações
 
@@ -322,7 +356,7 @@ curl localhost:8000/indice/documentos            # lista
 curl localhost:8000/indice/documentos/<doc_id>   # metadados + resumo hierárquico
 ```
 
-`/perguntar` responde **apenas** com base nos trechos encontrados, citando `[n]` e devolvendo as fontes (documento, seção e páginas). Quando os trechos não bastam, avisa (`"suficiente": false`). O modelo padrão é o `qwen3.5:9b-mtp-q8_0` (`RUMEN_MODELO_RESPOSTA`), e cada resposta leva cerca de 30–40 s em CPU. O índice fica em `RUMEN_INDICE` (padrão: `RUMEN_DATA_DIR/indice.sqlite`).
+`/perguntar` responde **apenas** com base nos trechos encontrados, citando `[n]` e devolvendo as fontes (documento, seção e páginas). Quando os trechos não bastam, avisa (`"suficiente": false`). O modelo segue a ordem da tarefa *Perguntas*. O padrão local é o `qwen3.5:9b-mtp-q8_0` (`RUMEN_MODELO_RESPOSTA`), que leva cerca de 30–40 s por resposta em CPU. O índice fica em `RUMEN_INDICE` (padrão: `RUMEN_DATA_DIR/indice.sqlite`).
 
 
 ---
@@ -334,7 +368,7 @@ pip install pytest httpx
 python -m pytest tests
 ```
 
-Os testes usam um Ollama falso; não precisam de modelos instalados.
+Os testes usam um Ollama e APIs falsos e uma configuração temporária: não precisam de modelos, chaves nem internet.
 
 ---
 
@@ -348,7 +382,8 @@ app/
 ├── limpeza.py      # cabeçalhos/rodapés, hifenização, caracteres
 ├── formulas.py     # fórmulas em destaque → LaTeX (detecção + pix2tex)
 ├── enriquecer.py   # descrição de figuras, resumos, embeddings (Ollama)
-├── llm.py          # cliente Ollama + cache SQLite
+├── llm.py          # cliente Ollama e APIs externas, fallback, cache SQLite
+├── config.py       # provedores, chaves e ordem de uso por tarefa
 ├── jobs.py         # processamento em segundo plano
 ├── indice.py       # índice SQLite (sqlite-vec + FTS5)
 ├── rag.py          # busca híbrida e perguntas com citações + CLI

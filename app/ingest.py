@@ -239,6 +239,24 @@ def _texto_pdf_paragrafos(pdf_path: str, paginas: Optional[list],
     return resultado, removidos
 
 
+def texto_com_formulas(pdf_path: str, paginas: Optional[list] = None) -> dict:
+    """
+    Texto por página (como `extractor.extrair_texto_pymupdf`), mas montado por
+    parágrafos e com as fórmulas em destaque trocadas por `$$latex$$`. Usado
+    pelas saídas clássicas (/extract, /html) quando `formulas=true`.
+    """
+    import fitz
+    from app.formulas import Coletor
+    coletor = Coletor()
+    resultado = {}
+    with fitz.open(pdf_path) as doc:
+        for i in (paginas if paginas else range(len(doc))):
+            if i < len(doc):
+                pars = _paragrafos_da_pagina(doc[i], coletor)
+                resultado[i + 1] = "\n\n".join(t for t, *_ in pars).strip()
+    return resultado
+
+
 def _headings_do_sumario(pdf_path: str) -> list:
     """Usa o sumário (bookmarks) do PDF, quando existe — bem mais confiável
     que a detecção por tamanho de fonte."""

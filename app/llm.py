@@ -19,6 +19,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -152,3 +153,189 @@ def embed(modelo: str, textos: list) -> list:
     if len(vetores) != len(textos):
         raise ErroLLM(f"{modelo}: {len(vetores)} embeddings para {len(textos)} textos")
     return vetores
+
+
+# ══════════════════════════════════════════════════════════════
+# APIs externas (compatíveis com OpenAI) e fallback por tarefa
+# ══════════════════════════════════════════════════════════════
+
+TIMEOUT_EXTERNO = int(os.getenv("RUMEN_TIMEOUT_EXTERNO", "120"))
+
+# provedor → instante até o qual fica em pausa (após HTTP 429 / cota esgotada)
+_pausa: dict = {}
+_pausa_lock = threading.Lock()
+
+
+class ErroCota(ErroLLM):
+    def __init__(self, msg: str, espera: float):
+        super().__init__(msg)
+        self.espera = espera
+
+
+def _post_openai(provedor: str, corpo: dict, timeout: int = TIMEOUT_EXTERNO) -> dict:
+    from app import config
+    info = config.PROVEDORES[provedor]
+    chave = config.chave(provedor)
+    if not chave:
+        raise ErroLLM(f"{info['nome']}: chave de API não configurada ({info['env']}).")
+    req = urllib.request.Request(
+        f"{info['url']}/chat/completions", data=json.dumps(corpo).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {chave}",
+                 "User-Agent": "Rumen/2.0", "X-Title": "Rumen"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detalhe = e.read().decode("utf-8", "replace")[:300]
+        if e.code == 429:
+            try:
+                espera = float(e.headers.get("Retry-After") or 60)
+            except ValueError:
+                espera = 60.0
+            raise ErroCota(f"{info['nome']}: limite de uso atingido (HTTP 429). {detalhe}",
+                           espera) from e
+        raise ErroLLM(f"{info['nome']} → HTTP {e.code}: {detalhe}") from e
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        raise ErroLLM(f"{info['nome']} indisponível: {e}") from e
+
+
+def _extrair_json(texto: str) -> dict:
+    """Aceita o JSON puro ou cercado de texto/```json (modelos externos nem
+    sempre respeitam o modo JSON)."""
+    texto = (texto or "").strip()
+    inicio = texto.find("{")
+    if inicio < 0:
+        raise json.JSONDecodeError("nenhum objeto JSON", texto, 0)
+    obj, _ = json.JSONDecoder().raw_decode(texto[inicio:])
+    if not isinstance(obj, dict):
+        raise json.JSONDecodeError("não é um objeto", texto, inicio)
+    return obj
+
+
+def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
+                      imagens: Optional[list] = None, max_tokens: int = 500) -> dict:
+    """Mesmo contrato de `chat_json`, numa API compatível com OpenAI."""
+    instrucao = ("\n\nResponda somente com um objeto JSON válido, sem texto fora dele, "
+                 f"seguindo este JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}")
+    conteudo = prompt + instrucao
+    if imagens:
+        conteudo = [{"type": "text", "text": conteudo}] + [
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}
+            for b64 in imagens]
+    corpo = {
+        "model": modelo, "temperature": 0,
+        "messages": [{"role": "user", "content": conteudo}],
+        "response_format": {"type": "json_object"},
+        # modelos com raciocínio gastam tokens antes da resposta
+        "max_tokens": max(2048, max_tokens * 4),
+    }
+    r = _post_openai(provedor, corpo)
+    try:
+        texto = r["choices"][0]["message"].get("content") or ""
+    except (KeyError, IndexError, TypeError) as e:
+        raise ErroLLM(f"{provedor}/{modelo}: resposta inesperada: {str(r)[:200]}") from e
+    try:
+        obj = _extrair_json(texto)
+    except json.JSONDecodeError as e:
+        raise ErroLLM(f"{provedor}/{modelo} não retornou JSON válido: {e}") from e
+    faltando = [k for k in schema.get("required", []) if k not in obj]
+    if faltando:
+        raise ErroLLM(f"{provedor}/{modelo}: JSON sem os campos {faltando}")
+    return obj
+
+
+def _id(item: dict) -> str:
+    # o Ollama usa só o nome do modelo: mantém as chaves de cache antigas válidas
+    return item["modelo"] if item["provedor"] == "ollama" else f"{item['provedor']}:{item['modelo']}"
+
+
+def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] = None,
+               max_tokens: int = 500, cache_chave: tuple = (), cache_extra: tuple = (),
+               modelo: Optional[str] = None) -> tuple:
+    """
+    Chama a cadeia de provedores da tarefa (app.config) até um responder.
+    Devolve (resposta, "provedor:modelo"). Com `cache_chave`, o resultado é
+    guardado por provedor+modelo e consultado antes de qualquer chamada.
+    `modelo` força um único modelo do Ollama (compatibilidade).
+    """
+    from app import config
+    cad = [{"provedor": "ollama", "modelo": modelo}] if modelo else config.cadeia(tarefa)
+    c = cache() if cache_chave else None
+    chaves = {}
+    if c:
+        for item in cad:
+            k = Cache.chave(*cache_chave, _id(item), prompt, *cache_extra)
+            chaves[_id(item)] = k
+            r = c.get(k)
+            if r is not None:
+                return r, _id(item)
+
+    erros = []
+    for item in cad:
+        p, ident = item["provedor"], _id(item)
+        if not config.utilizavel(p):
+            continue
+        with _pausa_lock:
+            ate = _pausa.get(p, 0)
+        if ate > time.time():
+            erros.append(f"{ident}: em pausa por limite de uso ({int(ate - time.time())} s)")
+            continue
+        try:
+            if p == "ollama":
+                r = chat_json(item["modelo"], prompt, schema, imagens=imagens,
+                              max_tokens=max_tokens)
+            else:
+                r = chat_json_externo(p, item["modelo"], prompt, schema, imagens=imagens,
+                                      max_tokens=max_tokens)
+        except ErroCota as e:
+            with _pausa_lock:
+                _pausa[p] = time.time() + min(e.espera, 3600)
+            erros.append(str(e))
+            continue
+        except ErroLLM as e:
+            erros.append(str(e))
+            continue
+        if c:
+            c.set(chaves[ident], r)
+        return r, ident
+    if not erros:
+        raise ErroLLM(f"Nenhum provedor utilizável para '{tarefa}': configure uma chave "
+                      "de API ou inclua o Ollama na ordem.")
+    raise ErroLLM(f"Todos os provedores falharam em '{tarefa}': " + " | ".join(erros))
+
+
+def verificar_tarefas(*tarefas: str, embeddings: bool = False) -> None:
+    """Falha cedo se alguma tarefa não tiver nenhum provedor utilizável.
+    Modelos do Ollama são conferidos de uma vez (instalados e servidor no ar)."""
+    from app import config
+    cadeias = {t: config.cadeia(t) for t in tarefas}
+    locais = {i["modelo"] for cad in cadeias.values() for i in cad if i["provedor"] == "ollama"}
+    if embeddings:
+        locais.add(MODELO_EMBED)
+    erro_local = None
+    if locais:
+        try:
+            verificar_modelos(*locais)
+        except ErroLLM as e:
+            erro_local = e
+    if embeddings and erro_local:
+        raise ErroLLM(f"Embeddings rodam no Ollama: {erro_local}")
+    for t, cad in cadeias.items():
+        if not any((i["provedor"] == "ollama" and not erro_local)
+                   or (i["provedor"] != "ollama" and config.utilizavel(i["provedor"]))
+                   for i in cad):
+            motivo = f" ({erro_local})" if erro_local else ""
+            raise ErroLLM(f"'{config.TAREFAS[t]}' não tem provedor utilizável{motivo}. "
+                          "Confira a aba Configurações.")
+
+
+def testar(provedor: str, modelo: str) -> dict:
+    """Chamada mínima para conferir chave e modelo."""
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+    prompt = 'Responda com {"ok": true}.'
+    t0 = time.time()
+    if provedor == "ollama":
+        chat_json(modelo, prompt, schema, max_tokens=20)
+    else:
+        chat_json_externo(provedor, modelo, prompt, schema, max_tokens=20)
+    return {"ok": True, "segundos": round(time.time() - t0, 2)}

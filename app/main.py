@@ -46,6 +46,7 @@ from app import jobs
 from app import llm
 from app import enriquecer as enr
 from app import rag
+from app import config
 from app.indice import ErroIndice, Indice
 from pydantic import BaseModel, Field
 from app.chunking import dividir
@@ -237,18 +238,67 @@ async def ingest(
 
 @app.get("/llm/status", tags=["LLM"])
 def llm_status():
-    """Verifica o Ollama e se os modelos configurados estão instalados."""
-    config = {"texto": llm.MODELO_TEXTO, "resumo": llm.MODELO_RESUMO,
-              "visao": llm.MODELO_VISAO, "embedding": llm.MODELO_EMBED}
+    """Ollama, provedores de cada tarefa (na ordem de uso) e pix2tex."""
     try:
         disponiveis = set(llm.modelos_disponiveis())
+        online, erro = True, None
     except llm.ErroLLM as e:
-        return JSONResponse({"ollama": llm.OLLAMA_URL, "online": False, "erro": str(e),
-                             "modelos": config, "pix2tex": _pix2tex()}, status_code=503)
-    return {"ollama": llm.OLLAMA_URL, "online": True,
-            "modelos": {k: {"nome": m, "instalado": m in disponiveis or f"{m}:latest" in disponiveis}
-                        for k, m in config.items()},
-            "pix2tex": _pix2tex()}
+        disponiveis, online, erro = set(), False, str(e)
+
+    def _ok(item):
+        if item["provedor"] == "ollama":
+            m = item["modelo"]
+            return m in disponiveis or f"{m}:latest" in disponiveis
+        return config.utilizavel(item["provedor"])
+
+    tarefas = {t: [{**i, "utilizavel": _ok(i)} for i in config.cadeia(t)] for t in config.TAREFAS}
+    emb = {"provedor": "ollama", "modelo": llm.MODELO_EMBED}
+    tarefas["embedding"] = [{**emb, "utilizavel": _ok(emb)}]
+    return {"ollama": {"url": llm.OLLAMA_URL, "online": online, "erro": erro},
+            "tarefas": tarefas, "pix2tex": _pix2tex()}
+
+
+# ══════════════════════════════════════════════════════════════
+# Configurações: provedores, chaves e ordem de uso
+# ══════════════════════════════════════════════════════════════
+
+class Item(BaseModel):
+    provedor: str
+    modelo: str
+
+
+class NovaConfig(BaseModel):
+    tarefas: Optional[dict[str, list[Item]]] = None
+    chaves: Optional[dict[str, Optional[str]]] = Field(
+        None, description="{provedor: chave}; vazio remove a chave gravada")
+
+
+@app.get("/config", tags=["Configurações"])
+def ver_config():
+    """Provedores, ordem de uso por tarefa e quais chaves existem (nunca as chaves)."""
+    return config.publico()
+
+
+@app.put("/config", tags=["Configurações"])
+def salvar_config(nova: NovaConfig):
+    try:
+        config.atualizar(
+            tarefas={t: [i.model_dump() for i in cad] for t, cad in (nova.tarefas or {}).items()},
+            chaves=nova.chaves)
+    except config.ErroConfig as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return config.publico()
+
+
+@app.post("/config/testar", tags=["Configurações"])
+async def testar_provedor(item: Item):
+    """Faz uma chamada mínima ao provedor para conferir chave e modelo."""
+    if item.provedor not in config.PROVEDORES:
+        raise HTTPException(status_code=422, detail=f"Provedor desconhecido: {item.provedor}")
+    try:
+        return await run_in_threadpool(llm.testar, item.provedor, item.modelo)
+    except llm.ErroLLM as e:
+        return {"ok": False, "erro": str(e)}
 
 
 def _pix2tex() -> bool:
@@ -296,11 +346,11 @@ async def criar_job(
     pags = _parse_paginas(paginas)
     if etapas.alguma():
         try:
-            await run_in_threadpool(llm.verificar_modelos, *{
-                m for ok, m in [(etapas.descrever_figuras, llm.MODELO_VISAO),
-                                (etapas.enriquecer, llm.MODELO_TEXTO),
-                                (etapas.resumo, llm.MODELO_RESUMO),
-                                (etapas.embeddings, llm.MODELO_EMBED)] if ok})
+            await run_in_threadpool(
+                llm.verificar_tarefas,
+                *[t for t, ok in (("visao", etapas.descrever_figuras), ("texto", etapas.enriquecer),
+                                  ("resumo", etapas.resumo)) if ok],
+                embeddings=etapas.embeddings)
         except llm.ErroLLM as e:
             raise HTTPException(status_code=503, detail=str(e))
 
@@ -444,6 +494,7 @@ async def extract(
     metodo: Literal["auto", "texto", "visual", "ocr"] = Form("auto"),
     tokens: int = Form(3000, ge=50, description="Tokens por bloco (modo blocos)"),
     overlap: int = Form(0, ge=0, description="Tokens repetidos entre blocos da mesma seção"),
+    formulas: bool = Form(False, description="Fórmulas em destaque → LaTeX (pix2tex; só PDF digital)"),
 ):
     """
     Extrai o conteúdo do arquivo.
@@ -453,6 +504,7 @@ async def extract(
     - **blocos** → array de blocos prontos para enviar ao Claude, cada um
       com no máximo `tokens` tokens estimados
     """
+    _exigir_pix2tex(formulas)
     tmp = await _save_upload(arquivo)
     try:
         is_ipynb = _detect_ipynb(arquivo.filename)
@@ -501,7 +553,8 @@ async def extract(
             diag = ext.diagnosticar(str(tmp))
             metodo_real = metodo if metodo != "auto" else diag["metodo_recomendado"]
             if metodo_real == "texto":
-                resultado = ext.extrair_texto_pymupdf(str(tmp), pags)
+                resultado = (await run_in_threadpool(ing.texto_com_formulas, str(tmp), pags)
+                             if formulas else ext.extrair_texto_pymupdf(str(tmp), pags))
             elif metodo_real == "ocr":
                 resultado = ext.extrair_texto_ocr(str(tmp), paginas=pags)
             else:
@@ -576,11 +629,13 @@ async def gerar_html(
     tamanho_min_img: int = Form(5),
     ocr_figuras: bool = Form(False),
     tabelas_ocr: bool = Form(False),
+    formulas: bool = Form(False, description="Fórmulas em destaque → LaTeX (pix2tex; só PDF digital)"),
 ):
     """
     Retorna um HTML dark-theme completo e auto-contido
     com figuras inline (base64), tabelas e sidebar navegável.
     """
+    _exigir_pix2tex(formulas)
     tmp = await _save_upload(arquivo)
     out = Path(tempfile.mktemp(suffix=".html"))
     try:
@@ -593,8 +648,11 @@ async def gerar_html(
         else:
             diag = ext.diagnosticar(str(tmp))
             metodo_real = metodo if metodo != "auto" else diag["metodo_recomendado"]
-            resultado = ext.extrair_texto_pymupdf(str(tmp), pags) if metodo_real == "texto" \
-                else ext.extrair_texto_ocr(str(tmp), paginas=pags)
+            if metodo_real == "texto":
+                resultado = (await run_in_threadpool(ing.texto_com_formulas, str(tmp), pags)
+                             if formulas else ext.extrair_texto_pymupdf(str(tmp), pags))
+            else:
+                resultado = ext.extrair_texto_ocr(str(tmp), paginas=pags)
 
             figs = ext.extrair_figuras(str(tmp), paginas=pags,
                                        tamanho_minimo_kb=tamanho_min_img,

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -26,7 +25,6 @@ from typing import Optional
 from app import llm
 from app.indice import ErroIndice, Indice
 
-MODELO_RESPOSTA = os.getenv("RUMEN_MODELO_RESPOSTA", llm.MODELO_RESUMO)
 
 SCHEMA_RESPOSTA = {
     "type": "object",
@@ -62,17 +60,19 @@ def _formatar_trecho(n: int, c: dict) -> str:
 
 def perguntar(pergunta: str, k: int = 6, doc_ids: Optional[list] = None,
               idioma: str = "português", indice: Optional[Indice] = None,
-              modelo: str = MODELO_RESPOSTA) -> dict:
+              modelo: Optional[str] = None) -> dict:
+    """`modelo` força um modelo do Ollama; sem ele, usa a ordem da tarefa "resposta"."""
     idx = indice or Indice()
     trechos = idx.buscar(pergunta, k=k, doc_ids=doc_ids)
     if not trechos:
         return {"resposta": "Nenhum trecho relevante encontrado no índice.",
-                "suficiente": False, "fontes": [], "modelo": modelo}
+                "suficiente": False, "fontes": [], "modelo": modelo or ""}
 
     prompt = PROMPT_RESPOSTA.format(
         idioma=idioma, pergunta=pergunta,
         trechos="\n\n".join(_formatar_trecho(i, c) for i, c in enumerate(trechos, 1)))
-    r = llm.chat_json(modelo, prompt, SCHEMA_RESPOSTA, max_tokens=900)
+    r, modelo = llm.gerar_json("resposta", prompt, SCHEMA_RESPOSTA, max_tokens=900,
+                               modelo=modelo)
 
     citadas = sorted({n for n in r.get("citacoes", []) if 1 <= n <= len(trechos)})
     fontes = [{

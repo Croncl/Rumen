@@ -757,7 +757,10 @@ def gerar_html(resultado: dict, figs_extraidas: list, tabs_extraidas: list,
             pars  = [p.strip() for p in texto.split("\n\n") if p.strip()]
             for par in pars:
                 linhas = par.split("\n")
-                if len(linhas) == 1 and par.isupper() and 3 < len(par) < 80:
+                if par.startswith("$$"):   # fórmula em LaTeX (formulas=true)
+                    eq = par.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                    conteudo += f'<div class="eq">{eq}</div>\n'
+                elif len(linhas) == 1 and par.isupper() and 3 < len(par) < 80:
                     slug = re.sub(r'[^a-z0-9]', '-', par.lower())[:40]
                     conteudo += f'<h2 id="{slug}">{par}</h2>\n'
                 elif len(linhas) == 1 and 5 < len(par) < 90 and not par.endswith("."):
@@ -794,6 +797,17 @@ def gerar_html(resultado: dict, figs_extraidas: list, tabs_extraidas: list,
 </div>
 """
         conteudo += "</div>\n"
+
+    # KaTeX renderiza as fórmulas $$...$$ (offline, o LaTeX aparece como texto)
+    katex_head = ""
+    if any("$$" in (t or "") for t in resultado.values()):
+        k = "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9"
+        katex_head = (
+            f'<link rel="stylesheet" href="{k}/katex.min.css">\n'
+            f'<script defer src="{k}/katex.min.js"></script>\n'
+            f'<script defer src="{k}/contrib/auto-render.min.js" onload="renderMathInElement('
+            "document.body,{delimiters:[{left:'$$',right:'$$',display:true}],throwOnError:false})"
+            '"></script>')
 
     html = f"""<!DOCTYPE html>
 <html lang="pt-BR">
@@ -882,7 +896,9 @@ figcaption{{margin-top:.75rem;font-size:.83rem;color:var(--mt);text-align:left}}
   main{{padding:1.5rem 1rem}}
 }}
 ::selection{{background:var(--mv);color:var(--bg3)}}
+.eq{{margin:1rem 0;overflow-x:auto;overflow-y:hidden}}
 </style>
+{katex_head}
 </head>
 <body>
 <div class="layout">

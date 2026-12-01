@@ -22,6 +22,7 @@ import io
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from app import config
 from app import ingest as ing
 from app import llm
 from app.chunking import contar_tokens
@@ -39,6 +40,7 @@ class _Disjuntor:
 
     def __init__(self, limite: int = 3):
         self.limite, self.seguidas = limite, 0
+        self.modelos: set = set()   # provedor:modelo que de fato responderam
 
     def ok(self):
         self.seguidas = 0
@@ -92,12 +94,13 @@ def _reduzir_imagem(b64: str, lado_max: int = 1280) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def descrever_figuras(doc: "ing.Documento", modelo: str = llm.MODELO_VISAO,
+def descrever_figuras(doc: "ing.Documento", modelo: Optional[str] = None,
                       idioma: str = "português", progresso: Progresso = None) -> None:
+    """`modelo` força um modelo do Ollama; sem ele, usa a ordem da tarefa "visao"."""
     progresso = progresso or _nada
     alvos = [f for f in doc.figuras if f.get("base64") and not f.get("duplicata_de")]
     por_id = {f["id"]: f for f in doc.figuras}
-    disj, cache = _Disjuntor(), llm.cache()
+    disj = _Disjuntor()
 
     for n, f in enumerate(alvos, 1):
         progresso("figuras", n - 1, len(alvos))
@@ -106,21 +109,19 @@ def descrever_figuras(doc: "ing.Documento", modelo: str = llm.MODELO_VISAO,
             idioma=idioma, titulo=doc.titulo, legenda=f.get("legenda_proxima") or "(nenhuma)",
             secao=" > ".join(ing._secao_da_pagina(doc, f["pagina"])) or "(nenhuma)",
             contexto=contexto)
-        chave = llm.Cache.chave("figura", VERSAO_PROMPTS, modelo, prompt, f["base64"])
-        r = cache.get(chave)
-        if r is None:
-            try:
-                r = llm.chat_json(modelo, prompt, SCHEMA_FIGURA,
-                                  imagens=[_reduzir_imagem(f["base64"])], max_tokens=400)
-                cache.set(chave, r)
-                disj.ok()
-            except llm.ErroLLM as e:
-                disj.falha(e)
-                f["descricao_erro"] = str(e)
-                continue
+        try:
+            r, usado = llm.gerar_json("visao", prompt, SCHEMA_FIGURA,
+                                      imagens=[_reduzir_imagem(f["base64"])], max_tokens=400,
+                                      cache_chave=("figura", VERSAO_PROMPTS),
+                                      cache_extra=(f["base64"],), modelo=modelo)
+            disj.ok()
+        except llm.ErroLLM as e:
+            disj.falha(e)
+            f["descricao_erro"] = str(e)
+            continue
         f["descricao"] = r.get("descricao", "").strip()
         f["tipo_figura"] = r.get("tipo", "outro")
-        f["modelo_descricao"] = modelo
+        f["modelo_descricao"] = usado
 
     for f in doc.figuras:  # quase-duplicatas herdam a descrição
         orig = por_id.get(f.get("duplicata_de"))
@@ -160,32 +161,29 @@ TRECHO:
 {texto}"""
 
 
-def enriquecer_chunks(chunks: list, titulo: str, modelo: str = llm.MODELO_TEXTO,
+def enriquecer_chunks(chunks: list, titulo: str, modelo: Optional[str] = None,
                       idioma: str = "português", progresso: Progresso = None) -> None:
     progresso = progresso or _nada
-    disj, cache = _Disjuntor(), llm.cache()
+    disj = _Disjuntor()
     alvos = [c for c in chunks if c["texto"].strip()]
     for n, c in enumerate(alvos, 1):
         progresso("enriquecimento", n - 1, len(alvos))
         prompt = PROMPT_CHUNK.format(idioma=idioma, titulo=titulo,
                                      secao=" > ".join(c["secao"]) or "(nenhuma)", texto=c["texto"])
-        chave = llm.Cache.chave("chunk", VERSAO_PROMPTS, modelo, prompt)
-        r = cache.get(chave)
-        if r is None:
-            try:
-                r = llm.chat_json(modelo, prompt, SCHEMA_CHUNK, max_tokens=400)
-                cache.set(chave, r)
-                disj.ok()
-            except llm.ErroLLM as e:
-                disj.falha(e)
-                c["enriquecimento"] = {"erro": str(e)}
-                continue
+        try:
+            r, usado = llm.gerar_json("texto", prompt, SCHEMA_CHUNK, max_tokens=400,
+                                      cache_chave=("chunk", VERSAO_PROMPTS), modelo=modelo)
+            disj.ok()
+        except llm.ErroLLM as e:
+            disj.falha(e)
+            c["enriquecimento"] = {"erro": str(e)}
+            continue
         c["enriquecimento"] = {
             "resumo": (r.get("resumo") or "").strip(),
             "palavras_chave": [k.strip() for k in r.get("palavras_chave", []) if k.strip()][:8],
             "perguntas": [q.strip() for q in r.get("perguntas", []) if q.strip()][:4],
             "qualidade": r.get("qualidade", "boa"),
-            "modelo": modelo,
+            "modelo": usado,
         }
     progresso("enriquecimento", len(alvos), len(alvos))
 
@@ -220,8 +218,8 @@ _TAMANHOS = {"seção": "3 a 5 frases", "capítulo": "1 parágrafo de 4 a 7 fras
              "documento": "2 parágrafos curtos"}
 
 
-def _resumir(itens: list, escopo: str, nome: str, titulo: str, modelo: str, idioma: str,
-             disj: _Disjuntor, orcamento: int = 5000) -> dict:
+def _resumir(itens: list, escopo: str, nome: str, titulo: str, modelo: Optional[str],
+             idioma: str, disj: _Disjuntor, orcamento: int = 5000) -> dict:
     """Map-reduce: agrupa itens dentro do orçamento de tokens, resume, repete."""
     itens = [i for i in itens if i and i.strip()]
     if not itens:
@@ -250,17 +248,14 @@ def _resumir(itens: list, escopo: str, nome: str, titulo: str, modelo: str, idio
         tamanho=_TAMANHOS[escopo], idioma=idioma, titulo=titulo,
         escopo_titulo=f"{escopo.upper()}: {nome}" if nome else "",
         itens="\n".join(f"- {i}" for i in grupos[0]))
-    chave = llm.Cache.chave("resumo", VERSAO_PROMPTS, modelo, prompt)
-    cache = llm.cache()
-    r = cache.get(chave)
-    if r is None:
-        try:
-            r = llm.chat_json(modelo, prompt, SCHEMA_RESUMO, max_tokens=700)
-            cache.set(chave, r)
-            disj.ok()
-        except llm.ErroLLM as e:
-            disj.falha(e)
-            return {"resumo": "", "topicos": [], "erro": str(e)}
+    try:
+        r, usado = llm.gerar_json("resumo", prompt, SCHEMA_RESUMO, max_tokens=700,
+                                  cache_chave=("resumo", VERSAO_PROMPTS), modelo=modelo)
+        disj.ok()
+    except llm.ErroLLM as e:
+        disj.falha(e)
+        return {"resumo": "", "topicos": [], "erro": str(e)}
+    disj.modelos.add(usado)
     return {"resumo": (r.get("resumo") or "").strip(),
             "topicos": [x.strip() for x in r.get("topicos", []) if x.strip()][:8]}
 
@@ -272,7 +267,7 @@ def _resumo_do_chunk(c: dict) -> str:
     return e.get("resumo") or ""
 
 
-def resumir_documento(titulo: str, chunks: list, modelo: str = llm.MODELO_RESUMO,
+def resumir_documento(titulo: str, chunks: list, modelo: Optional[str] = None,
                       idioma: str = "português", progresso: Progresso = None) -> dict:
     """
     Estrutura: capítulo = secao[0], seção = secao[1]. Chunks sem seção ficam em
@@ -308,7 +303,8 @@ def resumir_documento(titulo: str, chunks: list, modelo: str = llm.MODELO_RESUMO
     r_doc = _resumir([f"{c['titulo']}: {c['resumo']}" for c in saida_caps if c["resumo"]],
                      "documento", "", titulo, modelo, idioma, disj)
     progresso("resumo", total, total)
-    return {"modelo": modelo, "documento": r_doc, "capitulos": saida_caps}
+    return {"modelo": ", ".join(sorted(disj.modelos)) or modelo or "",
+            "documento": r_doc, "capitulos": saida_caps}
 
 
 # ══════════════════════════════════════════════════════════════
@@ -377,17 +373,14 @@ def executar(caminho: str, nome: Optional[str] = None, etapas: Optional[Etapas] 
     ingest_kwargs = dict(ingest_kwargs or {})
     chunk_kwargs = dict(chunk_kwargs or {})
 
-    modelos = {}
-    if etapas.descrever_figuras:
-        modelos["visao"] = llm.MODELO_VISAO
-    if etapas.enriquecer:
-        modelos["texto"] = llm.MODELO_TEXTO
-    if etapas.resumo:
-        modelos["resumo"] = llm.MODELO_RESUMO
+    tarefas = [t for t, ok in (("visao", etapas.descrever_figuras), ("texto", etapas.enriquecer),
+                                ("resumo", etapas.resumo)) if ok]
+    if tarefas or etapas.embeddings:
+        llm.verificar_tarefas(*tarefas, embeddings=etapas.embeddings)  # falha cedo
+    # ordem de provedores de cada tarefa (o que respondeu fica em cada item)
+    modelos = {t: [llm._id(i) for i in config.cadeia(t)] for t in tarefas}
     if etapas.embeddings:
         modelos["embedding"] = llm.MODELO_EMBED
-    if modelos:
-        llm.verificar_modelos(*set(modelos.values()))  # falha cedo
 
     progresso("extracao", 0, 1)
     if etapas.descrever_figuras:

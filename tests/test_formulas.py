@@ -158,3 +158,25 @@ def test_sem_formulas_nao_muda_nada(pdf_com_formula):
     doc = ingest.ingerir(str(pdf_com_formula))
     assert doc.formulas == []
     assert "$$" not in doc.paginas[1]
+
+
+def test_saida_classica_com_formulas(monkeypatch, pdf_com_formula):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    _usar_motor(monkeypatch, r"\alpha<\beta")
+    monkeypatch.setattr(formulas, "disponivel", lambda: True)
+    c = TestClient(app)
+    with open(pdf_com_formula, "rb") as f:
+        r = c.post("/extract", files={"arquivo": ("a.pdf", f, "application/pdf")},
+                   data={"modo": "txt", "formulas": "true"})
+    assert r.status_code == 200 and r"$$\alpha<\beta$$ (1)" in r.text
+
+    with open(pdf_com_formula, "rb") as f:
+        r = c.post("/html", files={"arquivo": ("a.pdf", f, "application/pdf")},
+                   data={"formulas": "true"})
+    assert '<div class="eq">$$\\alpha&lt;\\beta$$ (1)</div>' in r.text   # não vira título
+    assert "katex.min.js" in r.text
+
+    with open(pdf_com_formula, "rb") as f:   # sem a opção: como antes, sem KaTeX
+        r = c.post("/html", files={"arquivo": ("a.pdf", f, "application/pdf")})
+    assert "$$" not in r.text and "katex" not in r.text

@@ -149,7 +149,7 @@
         .control-group { display: flex; flex-direction: column; gap: 0.5rem; }
         .control-group > label, .label { font-size: 0.9rem; color: var(--text-muted); font-weight: 600; }
 
-        select, input[type="text"], input[type="number"], textarea {
+        select, input[type="text"], input[type="number"], input[type="password"], .cfg-item input, textarea {
             background: var(--field-bg); border: 1px solid var(--glass-border); color: var(--text-main);
             padding: 0.75rem 1rem; border-radius: 8px; outline: none; font-size: 1rem; width: 100%;
             transition: border-color 0.3s;
@@ -307,6 +307,16 @@
         .snippet.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
         .katex-display { margin: 0.4rem 0; overflow-x: auto; overflow-y: hidden; padding: 0.2rem 0; }
         .katex { white-space: normal; color: #e2e8f0; }
+        .section-title { font-size: 1rem; font-weight: 600; margin: 1.4rem 0 0.2rem; }
+        .cfg-tarefa { margin-bottom: 1.3rem; }
+        .cfg-tarefa .sec-title { margin-bottom: 0.5rem; }
+        .cfg-item { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.45rem; }
+        .cfg-item select, .cfg-item input { width: auto; flex: 1 1 160px; min-width: 0; padding: 0.5rem 0.7rem; font-size: 0.9rem; }
+        .cfg-item input { flex: 2 1 220px; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+        .cfg-ordem { color: var(--text-muted); width: 1.2rem; text-align: right; }
+        .cfg-botoes { display: flex; gap: 0.3rem; }
+        .llm-pill { cursor: pointer; }
+        code { font-family: ui-monospace, monospace; font-size: 0.85em; }
         .linklike { background: none; border: none; color: var(--primary); cursor: pointer; font-size: 0.85rem; margin-top: 0.3rem; padding: 0; }
 
         .row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; }
@@ -337,38 +347,35 @@
     </header>
 
     <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="extrair" aria-selected="true">📄 Extrair</button>
-        <button role="tab" data-tab="processar" aria-selected="false">🤖 Processar com IA<span class="badge-count" id="jobs-ativos" hidden></span></button>
+        <button role="tab" data-tab="extrair" aria-selected="true">📄 Extrair<span class="badge-count" id="jobs-ativos" hidden></span></button>
         <button role="tab" data-tab="biblioteca" aria-selected="false">📚 Biblioteca</button>
         <button role="tab" data-tab="perguntar" aria-selected="false">💬 Perguntar</button>
+        <button role="tab" data-tab="config" aria-selected="false">⚙️ Configurações</button>
     </nav>
 
     <main>
-        <!-- Upload (compartilhado entre Extrair e Processar; é movido para a aba ativa) -->
-        <div id="upload-block">
-            <div class="upload-zone" id="drop-zone">
-                <div class="upload-icon">📄</div>
-                <div class="upload-text">Arraste e solte seu arquivo aqui</div>
-                <div class="upload-hint">PDF, Jupyter Notebook (.ipynb) ou imagens (.png, .jpg, .webp)</div>
-                <input type="file" id="file-input" accept=".pdf,.ipynb,.png,.jpg,.jpeg,.webp">
-            </div>
-            <div class="file-info" id="file-info" hidden>
-                <div class="file-icon">📚</div>
-                <div class="file-details">
-                    <div class="file-name" id="file-name"></div>
-                    <div class="file-size" id="file-size"></div>
-                </div>
-                <button class="file-remove" id="file-remove" title="Remover arquivo">×</button>
-            </div>
-        </div>
-
-        <!-- ═════════ Extrair ═════════ -->
+        <!-- ═════════ Extrair (saída clássica + IA opcional) ═════════ -->
         <section class="tab-panel" id="tab-extrair">
             <div class="glass-panel">
-                <div class="upload-slot"></div>
+                <div id="upload-block">
+                    <div class="upload-zone" id="drop-zone">
+                        <div class="upload-icon">📄</div>
+                        <div class="upload-text">Arraste e solte seu arquivo aqui</div>
+                        <div class="upload-hint">PDF, Jupyter Notebook (.ipynb) ou imagens (.png, .jpg, .webp)</div>
+                        <input type="file" id="file-input" accept=".pdf,.ipynb,.png,.jpg,.jpeg,.webp">
+                    </div>
+                    <div class="file-info" id="file-info" hidden>
+                        <div class="file-icon">📚</div>
+                        <div class="file-details">
+                            <div class="file-name" id="file-name"></div>
+                            <div class="file-size" id="file-size"></div>
+                        </div>
+                        <button class="file-remove" id="file-remove" title="Remover arquivo">×</button>
+                    </div>
+                </div>
                 <div class="controls">
                     <div class="control-group">
-                        <label for="modo">Ação</label>
+                        <label for="modo">Saída</label>
                         <select id="modo">
                             <option value="html">Gerar HTML estilizado</option>
                             <option value="blocos">Extrair para LLM (blocos JSON)</option>
@@ -381,6 +388,37 @@
                         <input type="text" id="paginas" placeholder="Ex.: 1-10, 15" autocomplete="off">
                     </div>
                 </div>
+                <div class="checks">
+                    <label class="check"><input type="checkbox" id="o-formulas">
+                        <div><strong>Fórmulas em LaTeX</strong><span>Converte equações de PDFs digitais (pix2tex, local)</span></div></label>
+                </div>
+
+                <h3 class="section-title">Também processar com IA <span class="muted small">(opcional, em segundo plano)</span></h3>
+                <div class="checks">
+                    <label class="check"><input type="checkbox" id="j-indexar">
+                        <div><strong>Adicionar à biblioteca</strong><span>Embeddings locais; permite buscar e perguntar</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-enriquecer">
+                        <div><strong>Enriquecer trechos</strong><span>Resumo, palavras-chave e perguntas por trecho</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-resumo">
+                        <div><strong>Resumo hierárquico</strong><span>Seções → capítulos → documento</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-figuras">
+                        <div><strong>Descrever figuras</strong><span>Modelo de visão; é a etapa mais lenta</span></div></label>
+                </div>
+                <div class="controls" id="ia-ajustes" hidden>
+                    <div class="control-group">
+                        <label for="j-tokens">Tokens por trecho</label>
+                        <input type="number" id="j-tokens" value="800" min="50" max="32000" step="50">
+                    </div>
+                    <div class="control-group">
+                        <label for="j-idioma">Idioma dos resumos</label>
+                        <input type="text" id="j-idioma" value="português" autocomplete="off">
+                    </div>
+                    <div class="control-group">
+                        <label>Provedores</label>
+                        <div class="small muted" id="ia-provedores" style="padding-top:0.55rem">—</div>
+                    </div>
+                </div>
+
                 <div class="actions">
                     <button class="btn btn-primary" id="btn-process">
                         <span class="spinner" id="process-spinner" hidden></span>
@@ -400,54 +438,13 @@
                 </div>
                 <div class="result-content" id="result-content"></div>
             </div>
-        </section>
 
-        <!-- ═════════ Processar com IA ═════════ -->
-        <section class="tab-panel" id="tab-processar" hidden>
-            <div class="glass-panel">
-                <div class="upload-slot"></div>
-                <div class="checks">
-                    <label class="check"><input type="checkbox" id="j-enriquecer" checked>
-                        <div><strong>Enriquecer trechos</strong><span>Resumo, palavras-chave e perguntas por trecho</span></div></label>
-                    <label class="check"><input type="checkbox" id="j-resumo" checked>
-                        <div><strong>Resumo hierárquico</strong><span>Seções → capítulos → documento</span></div></label>
-                    <label class="check"><input type="checkbox" id="j-embeddings" checked>
-                        <div><strong>Embeddings</strong><span>Necessário para a busca semântica</span></div></label>
-                    <label class="check"><input type="checkbox" id="j-figuras">
-                        <div><strong>Descrever figuras</strong><span>Modelo de visão; é a etapa mais lenta</span></div></label>
-                    <label class="check"><input type="checkbox" id="j-formulas">
-                        <div><strong>Fórmulas em LaTeX</strong><span>Converte equações de PDFs digitais (pix2tex)</span></div></label>
-                    <label class="check"><input type="checkbox" id="j-indexar" checked>
-                        <div><strong>Adicionar à biblioteca</strong><span>Permite buscar e perguntar sobre o documento</span></div></label>
-                </div>
-                <div class="controls">
-                    <div class="control-group">
-                        <label for="j-paginas">Páginas (opcional)</label>
-                        <input type="text" id="j-paginas" placeholder="Ex.: 1-10, 15" autocomplete="off">
-                    </div>
-                    <div class="control-group">
-                        <label for="j-tokens">Tokens por trecho</label>
-                        <input type="number" id="j-tokens" value="800" min="50" max="32000" step="50">
-                    </div>
-                    <div class="control-group">
-                        <label for="j-idioma">Idioma dos resumos</label>
-                        <input type="text" id="j-idioma" value="português" autocomplete="off">
-                    </div>
-                </div>
-                <div class="actions">
-                    <button class="btn btn-primary" id="btn-job">
-                        <span class="spinner" id="job-spinner" hidden></span>
-                        <span>Iniciar processamento</span>
-                    </button>
-                </div>
-                <p class="muted small" style="margin-top:1rem">Roda em segundo plano. Em CPU, um livro pode levar de minutos a mais de uma hora; pode fechar a página e voltar depois.</p>
-            </div>
-
-            <div class="glass-panel">
+            <div class="glass-panel" id="jobs-panel" hidden>
                 <div class="result-header">
-                    <h2 class="panel-title" style="margin:0">Processamentos</h2>
+                    <h2 class="panel-title" style="margin:0">Processamentos com IA</h2>
                     <button class="btn btn-secondary btn-sm" id="btn-jobs-refresh">↻ Atualizar</button>
                 </div>
+                <p class="muted small" style="margin-bottom:1rem">Rodam em segundo plano. Em CPU, um livro pode levar de minutos a mais de uma hora; pode fechar a página e voltar depois.</p>
                 <div class="list" id="jobs-list"><div class="empty">Carregando...</div></div>
             </div>
         </section>
@@ -503,6 +500,29 @@
             </div>
             <div class="glass-panel" id="q-result" hidden></div>
         </section>
+        <!-- ═════════ Configurações ═════════ -->
+        <section class="tab-panel" id="tab-config" hidden>
+            <div class="glass-panel">
+                <h2 class="panel-title">Ordem de uso dos modelos</h2>
+                <p class="muted small" style="margin-bottom:1rem">Cada tarefa tenta os provedores de cima para baixo. Se um falhar (cota esgotada, fora do ar, resposta inválida), passa para o próximo. Provedores sem chave são pulados.</p>
+                <div class="callout warn" style="margin-bottom:1.2rem">⚠️ Com uma API externa na lista, o texto dos trechos (e as imagens, em <em>Descrever figuras</em>) é enviado a esse provedor. Só com o Ollama, nada sai da sua máquina.</div>
+                <div class="row" style="margin-bottom:1.2rem">
+                    <button class="btn btn-secondary btn-sm" id="cfg-gratuito">☁️ Usar APIs gratuitas (Groq → Gemini → OpenRouter → local)</button>
+                    <button class="btn btn-secondary btn-sm" id="cfg-local">🏠 Só local (Ollama)</button>
+                </div>
+                <div id="cfg-tarefas"><div class="empty">Carregando...</div></div>
+                <div class="actions">
+                    <button class="btn btn-primary" id="cfg-salvar">Salvar ordem</button>
+                </div>
+                <p class="muted small" style="margin-top:1rem" id="cfg-fixos"></p>
+            </div>
+
+            <div class="glass-panel">
+                <h2 class="panel-title">Chaves de API</h2>
+                <p class="muted small" style="margin-bottom:1rem">Gravadas só neste servidor (<code id="cfg-caminho"></code>, legível só pelo seu usuário) e nunca exibidas de volta. Uma variável de ambiente com o mesmo nome tem precedência.</p>
+                <div class="list" id="cfg-chaves"><div class="empty">Carregando...</div></div>
+            </div>
+        </section>
     </main>
 
     <div class="toast" id="toast" role="status"></div>
@@ -557,48 +577,52 @@
     }
 
     // ══════════════════════ abas ══════════════════════
-    const ABAS = ['extrair', 'processar', 'biblioteca', 'perguntar'];
+    const ABAS = ['extrair', 'biblioteca', 'perguntar', 'config'];
     let abaAtual = null;
 
     function abrirAba(nome) {
+        if (nome === 'processar') nome = 'extrair';   // links antigos
         if (!ABAS.includes(nome)) nome = 'extrair';
         abaAtual = nome;
         document.querySelectorAll('nav.tabs button').forEach(b =>
             b.setAttribute('aria-selected', String(b.dataset.tab === nome)));
         ABAS.forEach(a => { $('#tab-' + a).hidden = a !== nome; });
-        const slot = $(`#tab-${nome} .upload-slot`);
-        if (slot) slot.appendChild($('#upload-block'));
-        $('#upload-block').hidden = !slot;
         if (location.hash !== '#' + nome) history.replaceState(null, '', '#' + nome);
-        if (nome === 'processar') carregarJobs();
+        if (nome === 'extrair') carregarJobs();
         if (nome === 'biblioteca') carregarDocs();
         if (nome === 'perguntar') carregarFiltroDocs();
+        if (nome === 'config') carregarConfig();
     }
     document.querySelectorAll('nav.tabs button').forEach(b =>
         b.addEventListener('click', () => abrirAba(b.dataset.tab)));
     window.addEventListener('hashchange', () => abrirAba(location.hash.slice(1)));
 
-    // ══════════════════════ status do Ollama ══════════════════════
+    // ══════════════════════ status dos provedores ══════════════════════
+    const NOMES_TAREFA = { texto: 'Enriquecer', resumo: 'Resumo', visao: 'Figuras', resposta: 'Perguntas', embedding: 'Embeddings' };
+    const NOMES_PROV = { ollama: 'Ollama', groq: 'Groq', gemini: 'Gemini', openrouter: 'OpenRouter', deepseek: 'DeepSeek', huggingface: 'HF' };
+    let ultimoStatus = null;
+
     async function checarLLM() {
         const dot = $('#llm-dot'), txt = $('#llm-text'), pill = $('#llm-pill');
         try {
-            const r = await fetch('/llm/status');
-            const s = await r.json();
-            if (!s.online) {
-                dot.className = 'dot err'; txt.textContent = 'Ollama offline';
-                pill.title = s.erro || 'Ollama indisponível';
-                return;
-            }
-            const faltando = Object.entries(s.modelos).filter(([, m]) => !m.instalado);
-            dot.className = 'dot ' + (faltando.length ? 'warn' : 'ok');
-            txt.textContent = faltando.length ? `Ollama: ${faltando.length} modelo(s) faltando` : 'Ollama online';
-            pill.title = Object.entries(s.modelos)
-                .map(([k, m]) => `${m.instalado ? '✓' : '✗'} ${k}: ${m.nome}`).join('\n')
-                + (faltando.length ? '\n\nInstale com: ollama pull <modelo>' : '');
+            const s = await api('/llm/status');
+            ultimoStatus = s;
+            const tarefas = Object.entries(s.tarefas);
+            const semProvedor = tarefas.filter(([, cad]) => !cad.some(i => i.utilizavel));
+            const externos = new Set(tarefas.flatMap(([, cad]) => cad.filter(i => i.provedor !== 'ollama' && i.utilizavel).map(i => NOMES_PROV[i.provedor])));
+            dot.className = 'dot ' + (semProvedor.length ? (semProvedor.length === tarefas.length ? 'err' : 'warn') : 'ok');
+            txt.textContent = semProvedor.length === tarefas.length ? 'IA indisponível'
+                : (externos.size ? `IA: ${[...externos].join(', ')}${s.ollama.online ? ' + local' : ''}` : 'IA local');
+            pill.title = tarefas.map(([t, cad]) => `${NOMES_TAREFA[t] || t}: ` + cad.map(i =>
+                `${i.utilizavel ? '✓' : '✗'} ${NOMES_PROV[i.provedor]} ${i.modelo}`).join(' → ')).join('\n')
+                + (s.ollama.online ? '' : `\n\nOllama offline: ${s.ollama.erro || ''}`)
+                + `\nFórmulas (pix2tex): ${s.pix2tex ? 'instalado' : 'não instalado'}`;
+            atualizarResumoIA();
         } catch {
             dot.className = 'dot err'; txt.textContent = 'API sem resposta'; pill.title = '';
         }
     }
+    $('#llm-pill').addEventListener('click', () => abrirAba('config'));
 
     // ══════════════════════ upload ══════════════════════
     const dropZone = $('#drop-zone'), fileInput = $('#file-input');
@@ -628,6 +652,29 @@
         $('#results-container').hidden = true;
     }
 
+    // ══════════════════════ opções de IA ══════════════════════
+    const IA_OPCOES = ['#j-indexar', '#j-enriquecer', '#j-resumo', '#j-figuras'];
+    const iaMarcada = () => IA_OPCOES.some(id => $(id).checked);
+
+    function atualizarResumoIA() {
+        $('#ia-ajustes').hidden = !iaMarcada();
+        $('#process-text').textContent = iaMarcada() ? 'Processar documento + IA' : 'Processar documento';
+        if (!ultimoStatus) return;
+        const usadas = [['#j-enriquecer', 'texto'], ['#j-resumo', 'resumo'], ['#j-figuras', 'visao']]
+            .filter(([id]) => $(id).checked).map(([, t]) => t);
+        if ($('#j-indexar').checked) usadas.push('embedding');
+        $('#ia-provedores').innerHTML = usadas.length ? usadas.map(t => {
+            const cad = ultimoStatus.tarefas[t] || [];
+            const primeiro = cad.find(i => i.utilizavel);
+            return `${esc(NOMES_TAREFA[t])}: ${primeiro ? esc(`${NOMES_PROV[primeiro.provedor]} ${primeiro.modelo}`)
+                : '<span style="color:var(--accent)">nenhum disponível</span>'}`;
+        }).join('<br>') : '—';
+    }
+    IA_OPCOES.forEach(id => $(id).addEventListener('change', atualizarResumoIA));
+    // "Resumo" depende de "Enriquecer" (o backend liga sozinho; aqui só refletimos)
+    $('#j-resumo').addEventListener('change', e => { if (e.target.checked) $('#j-enriquecer').checked = true; atualizarResumoIA(); });
+    $('#j-enriquecer').addEventListener('change', e => { if (!e.target.checked) $('#j-resumo').checked = false; atualizarResumoIA(); });
+
     // ══════════════════════ Extrair ══════════════════════
     let lastResultBlob = null, lastResultName = 'resultado';
 
@@ -638,7 +685,7 @@
     function setLoading(on) {
         $('#btn-process').disabled = on;
         $('#process-spinner').hidden = !on;
-        $('#process-text').textContent = on ? 'Processando...' : 'Processar documento';
+        if (on) $('#process-text').textContent = 'Processando...';
         $('#progress-panel').hidden = !on;
         if (on) setProgress(0, 'Preparando upload...');
     }
@@ -682,7 +729,7 @@
             <div class="callout">
                 💡 Será lido com <strong>${metodo}</strong>.
                 ${diag.tem_imagens
-                    ? 'Como há imagens, use <strong>Extrair para LLM (blocos JSON)</strong>, que mantém as figuras, ou <strong>Processar com IA</strong> com “Descrever figuras”.'
+                    ? 'Como há imagens, use <strong>Extrair para LLM (blocos JSON)</strong>, que mantém as figuras, ou marque <strong>Descrever figuras</strong> em “Também processar com IA”.'
                     : 'Sem imagens: <strong>Extrair texto simples</strong> dá a leitura mais limpa.'}
             </div>`;
         const meta = Object.entries(diag.metadados || {}).filter(([k, v]) => k !== 'paginas_total' && v);
@@ -702,6 +749,7 @@
         const pgs = $('#paginas').value.trim();
         if (pgs) fd.append('paginas', pgs);
         if (endpoint === '/extract') fd.append('modo', modo);
+        if (endpoint !== '/diagnostico') fd.append('formulas', $('#o-formulas').checked);
 
         setLoading(true);
         $('#results-container').hidden = true;
@@ -741,13 +789,19 @@
             }
             setProgress(100, 'Concluído.');
             $('#results-container').hidden = false;
-            showToast('Processamento concluído.');
             setTimeout(() => $('#results-container').scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
+            if (iaMarcada()) {
+                setProgress(100, 'Iniciando processamento com IA...');
+                await iniciarJob();
+            } else {
+                showToast('Processamento concluído.');
+            }
         } catch (e) {
             console.error(e);
             showToast(e.message, true);
         } finally {
             setLoading(false);
+            atualizarResumoIA();
         }
     }
     $('#btn-process').addEventListener('click', processDocument);
@@ -765,35 +819,27 @@
     let pollJobs = null;
 
     async function iniciarJob() {
-        if (!currentFile) return showToast('Selecione um arquivo primeiro.', true);
         const fd = new FormData();
         fd.append('arquivo', currentFile);
-        const pgs = $('#j-paginas').value.trim();
+        const pgs = $('#paginas').value.trim();
         if (pgs) fd.append('paginas', pgs);
         fd.append('max_tokens', $('#j-tokens').value || '800');
         fd.append('idioma', $('#j-idioma').value.trim() || 'português');
         fd.append('descrever_figuras', $('#j-figuras').checked);
         fd.append('enriquecer', $('#j-enriquecer').checked);
         fd.append('resumo', $('#j-resumo').checked);
-        fd.append('embeddings', $('#j-embeddings').checked);
+        fd.append('embeddings', $('#j-indexar').checked);
         fd.append('indexar', $('#j-indexar').checked);
-        fd.append('formulas', $('#j-formulas').checked);
-
-        $('#btn-job').disabled = true; $('#job-spinner').hidden = false;
+        fd.append('formulas', $('#o-formulas').checked);
         try {
             await api('/jobs', { method: 'POST', body: fd });
-            showToast('Processamento iniciado.');
+            showToast('Saída pronta. Processamento com IA iniciado em segundo plano.');
             await carregarJobs();
+            $('#jobs-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
         } catch (e) {
-            showToast(e.message, true);
-        } finally {
-            $('#btn-job').disabled = false; $('#job-spinner').hidden = true;
+            showToast('Saída pronta, mas a IA não iniciou: ' + e.message, true);
         }
     }
-    $('#btn-job').addEventListener('click', iniciarJob);
-    // "Resumo" depende de "Enriquecer" (o backend liga sozinho; aqui só refletimos)
-    $('#j-resumo').addEventListener('change', e => { if (e.target.checked) $('#j-enriquecer').checked = true; });
-    $('#j-enriquecer').addEventListener('change', e => { if (!e.target.checked) $('#j-resumo').checked = false; });
 
     function renderJob(j) {
         const [rotulo, cls] = ESTADOS[j.estado] || [j.estado, ''];
@@ -836,10 +882,10 @@
             const ativos = jobs.filter(j => j.estado === 'na_fila' || j.estado === 'executando').length;
             const badge = $('#jobs-ativos');
             badge.hidden = !ativos; badge.textContent = ativos;
-            lista.innerHTML = jobs.length ? jobs.map(renderJob).join('')
-                : '<div class="empty">Nenhum processamento ainda. Envie um arquivo acima.</div>';
+            $('#jobs-panel').hidden = !jobs.length;
+            lista.innerHTML = jobs.map(renderJob).join('');
             clearTimeout(pollJobs);
-            if (ativos) pollJobs = setTimeout(carregarJobs, abaAtual === 'processar' ? 2000 : 10000);
+            if (ativos) pollJobs = setTimeout(carregarJobs, abaAtual === 'extrair' ? 2000 : 10000);
         } catch (e) {
             lista.innerHTML = `<div class="empty">Não foi possível carregar: ${esc(e.message)}</div>`;
         }
@@ -1088,11 +1134,156 @@
         }
     });
 
+    // ══════════════════════ Configurações ══════════════════════
+    let cfg = null;          // resposta de GET /config
+    let cadeias = {};        // edição local: {tarefa: [{provedor, modelo}]}
+
+    async function carregarConfig() {
+        try {
+            cfg = await api('/config');
+            cadeias = Object.fromEntries(Object.entries(cfg.tarefas).map(([t, v]) => [t, v.cadeia.map(i => ({ ...i }))]));
+            renderTarefas();
+            renderChaves();
+            $('#cfg-caminho').textContent = cfg.caminho;
+            const emb = ultimoStatus && ultimoStatus.tarefas.embedding[0];
+            $('#cfg-fixos').innerHTML = `Embeddings: <strong>${esc(emb ? emb.modelo : 'bge-m3')}</strong> no Ollama, sempre local (trocar o modelo exigiria reindexar a biblioteca).
+                Fórmulas: pix2tex local, ${ultimoStatus && ultimoStatus.pix2tex ? 'instalado' : '<span style="color:var(--accent)">não instalado</span> (pip install -r requirements-formulas.txt)'}.`;
+        } catch (e) {
+            $('#cfg-tarefas').innerHTML = `<div class="empty">Não foi possível carregar: ${esc(e.message)}</div>`;
+        }
+    }
+
+    function situacao(i) {
+        const p = cfg.provedores[i.provedor];
+        if (p.local) {
+            const st = ultimoStatus && Object.values(ultimoStatus.tarefas).flat()
+                .find(x => x.provedor === 'ollama' && x.modelo === i.modelo);
+            if (ultimoStatus && !ultimoStatus.ollama.online) return ['err', 'Ollama offline'];
+            return st && !st.utilizavel ? ['warn', 'modelo não instalado'] : ['ok', 'local'];
+        }
+        return p.tem_chave ? ['ok', 'chave ok'] : ['err', 'sem chave'];
+    }
+
+    function renderTarefas() {
+        const opcoes = (sel) => Object.entries(cfg.provedores).map(([id, p]) =>
+            `<option value="${id}" ${id === sel ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
+        $('#cfg-tarefas').innerHTML = Object.entries(cadeias).map(([t, cad]) => `
+            <div class="cfg-tarefa">
+                <div class="sec-title">${esc(cfg.tarefas[t].nome)}</div>
+                ${cad.map((i, n) => {
+                    const [cls, rot] = situacao(i);
+                    return `<div class="cfg-item" data-t="${t}" data-n="${n}">
+                        <span class="cfg-ordem">${n + 1}</span>
+                        <select data-campo="provedor">${opcoes(i.provedor)}</select>
+                        <input data-campo="modelo" value="${esc(i.modelo)}" placeholder="modelo" autocomplete="off" spellcheck="false">
+                        <span class="tag ${cls}">${esc(rot)}</span>
+                        <span class="cfg-botoes">
+                            <button class="btn btn-secondary btn-sm" data-acao="testar" title="Fazer uma chamada de teste">Testar</button>
+                            <button class="btn btn-secondary btn-sm" data-acao="subir" title="Subir" ${n ? '' : 'disabled'}>↑</button>
+                            <button class="btn btn-secondary btn-sm" data-acao="descer" title="Descer" ${n < cad.length - 1 ? '' : 'disabled'}>↓</button>
+                            <button class="btn btn-secondary btn-sm" data-acao="remover" title="Remover" ${cad.length > 1 ? '' : 'disabled'}>✕</button>
+                        </span>
+                    </div>`;
+                }).join('')}
+                <button class="linklike" data-acao="adicionar" data-t="${t}">+ adicionar provedor</button>
+            </div>`).join('');
+    }
+
+    $('#cfg-tarefas').addEventListener('change', e => {
+        const item = e.target.closest('.cfg-item');
+        if (!item) return;
+        const alvo = cadeias[item.dataset.t][Number(item.dataset.n)];
+        alvo[e.target.dataset.campo] = e.target.value.trim();
+        if (e.target.dataset.campo === 'provedor') {   // sugere o modelo padrão do provedor
+            alvo.modelo = cfg.provedores[alvo.provedor].modelos[item.dataset.t] || '';
+            renderTarefas();
+        }
+    });
+    $('#cfg-tarefas').addEventListener('click', async e => {
+        const b = e.target.closest('[data-acao]');
+        if (!b) return;
+        const item = b.closest('.cfg-item');
+        const t = item ? item.dataset.t : b.dataset.t, n = item ? Number(item.dataset.n) : 0;
+        const cad = cadeias[t];
+        const acao = b.dataset.acao;
+        if (acao === 'adicionar') {
+            const p = Object.keys(cfg.provedores).find(id => cfg.provedores[id].modelos[t] && !cad.some(i => i.provedor === id)) || 'ollama';
+            cad.push({ provedor: p, modelo: cfg.provedores[p].modelos[t] || '' });
+        } else if (acao === 'remover') cad.splice(n, 1);
+        else if (acao === 'subir') [cad[n - 1], cad[n]] = [cad[n], cad[n - 1]];
+        else if (acao === 'descer') [cad[n + 1], cad[n]] = [cad[n], cad[n + 1]];
+        else if (acao === 'testar') {
+            b.disabled = true; b.textContent = '...';
+            try {
+                const r = await postJSON('/config/testar', cad[n]);
+                showToast(r.ok ? `✓ ${NOMES_PROV[cad[n].provedor]} ${cad[n].modelo} respondeu em ${r.segundos}s` : r.erro, !r.ok);
+            } catch (err) { showToast(err.message, true); }
+            b.disabled = false; b.textContent = 'Testar';
+            return;
+        }
+        renderTarefas();
+    });
+
+    $('#cfg-gratuito').addEventListener('click', () => {
+        cadeias = Object.fromEntries(Object.entries(cfg.ordem_gratuita).map(([t, c]) => [t, c.map(i => ({ ...i }))]));
+        renderTarefas();
+        showToast('Ordem gratuita aplicada. Revise e clique em Salvar ordem.');
+    });
+    $('#cfg-local').addEventListener('click', () => {
+        cadeias = Object.fromEntries(Object.keys(cadeias).map(t =>
+            [t, [{ provedor: 'ollama', modelo: cfg.provedores.ollama.modelos[t] }]]));
+        renderTarefas();
+        showToast('Só local aplicado. Clique em Salvar ordem.');
+    });
+    $('#cfg-salvar').addEventListener('click', async () => {
+        try {
+            cfg = await api('/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify({ tarefas: cadeias }) });
+            showToast('Ordem salva.');
+            await checarLLM();
+            renderTarefas();
+        } catch (e) { showToast(e.message, true); }
+    });
+
+    function renderChaves() {
+        $('#cfg-chaves').innerHTML = Object.entries(cfg.provedores).filter(([, p]) => !p.local).map(([id, p]) => `
+            <div class="card" data-prov="${id}">
+                <div class="card-head">
+                    <div style="min-width:0"><div class="card-title">${esc(p.nome)}
+                        <span class="tag ${p.gratuito === 'não' ? '' : 'ok'}">grátis: ${esc(p.gratuito)}</span></div>
+                        <div class="card-sub">${esc(p.nota || '')}</div></div>
+                    <span class="tag ${p.tem_chave ? 'ok' : ''}">${p.tem_chave
+                        ? (p.origem_chave === 'ambiente' ? `✓ via ${esc(p.env)}` : '✓ chave gravada') : 'sem chave'}</span>
+                </div>
+                <div class="row" style="margin-top:0.8rem">
+                    <input class="grow" type="password" placeholder="${esc(p.env)}" autocomplete="off" data-chave>
+                    <button class="btn btn-secondary btn-sm" data-acao="salvar-chave">Salvar</button>
+                    ${p.origem_chave === 'configuracao' ? '<button class="btn btn-secondary btn-sm" data-acao="remover-chave">Remover</button>' : ''}
+                    ${p.painel ? `<a class="linklike" href="${esc(p.painel)}" target="_blank" rel="noopener">obter chave ↗</a>` : ''}
+                </div>
+            </div>`).join('');
+    }
+    $('#cfg-chaves').addEventListener('click', async e => {
+        const b = e.target.closest('[data-acao]');
+        if (!b) return;
+        const card = b.closest('[data-prov]'), prov = card.dataset.prov;
+        const valor = b.dataset.acao === 'remover-chave' ? '' : card.querySelector('[data-chave]').value.trim();
+        if (b.dataset.acao === 'salvar-chave' && !valor) return showToast('Cole a chave primeiro.', true);
+        try {
+            cfg = await api('/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify({ chaves: { [prov]: valor } }) });
+            showToast(valor ? `Chave de ${cfg.provedores[prov].nome} gravada.` : 'Chave removida.');
+            renderChaves();
+            await checarLLM();
+            renderTarefas();
+        } catch (err) { showToast(err.message, true); }
+    });
+
     // ══════════════════════ início ══════════════════════
     abrirAba(location.hash.slice(1));
     checarLLM();
     setInterval(checarLLM, 30000);
-    if (abaAtual !== 'processar') carregarJobs();  // atualiza o contador de jobs ativos
+    if (abaAtual !== 'extrair') carregarJobs();  // atualiza o contador de jobs ativos
     </script>
 </body>
 </html>
