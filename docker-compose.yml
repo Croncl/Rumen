@@ -7,7 +7,8 @@ services:
         COM_FORMULAS: "true"   # pix2tex (fórmulas → LaTeX); "false" para imagem mais leve
     container_name: rumen
     ports:
-      - "8000:8000"
+      # só nesta máquina; para expor na rede, troque por "8000:8000" (a API não tem senha)
+      - "127.0.0.1:8000:8000"
     environment:
       - PYTHONUNBUFFERED=1
       # Ollama rodando na máquina host (fora do container)
@@ -18,8 +19,10 @@ services:
       - RUMEN_MODELO_EMBED=bge-m3:latest
       - RUMEN_CACHE=/data/cache/llm.sqlite
       - RUMEN_DATA_DIR=/data
-      # APIs externas (opcionais): repassadas do ambiente/.env do host.
-      # Também podem ser gravadas pela aba Configurações.
+      # Chaves gravadas pela aba Configurações (persistem no volume)
+      - RUMEN_ENV_FILE=/data/.env
+      # APIs externas (opcionais) também podem vir do ambiente/.env do host;
+      # essas têm precedência sobre as gravadas pela interface.
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}

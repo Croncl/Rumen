@@ -137,7 +137,8 @@ Interface web em `/`, documentação interativa (Swagger) em `/docs`. A interfac
 | `POST` | `/figuras` | Figuras em ZIP ou JSON |
 | `POST` | `/tabelas` | Tabelas (PDF; `tabelas_ocr=true` para OCR) |
 | `POST` | `/ingest` | Documento + chunks para RAG (JSON ou JSONL) |
-| `GET`/`PUT` | `/config` · `POST /config/testar` | Provedores, chaves e ordem de uso por tarefa |
+| `GET`/`PUT` | `/config` · `POST /config/testar` | Provedores, chaves (gravadas no `.env`) e ordem de uso por tarefa |
+| `GET` | `/llm/modelos` | Modelos instalados no Ollama e quais servem para cada tarefa |
 | `POST` | `/jobs` · `GET /jobs/{id}` · `GET /jobs/{id}/resultado` | Ingestão com LLM em segundo plano |
 | `GET` | `/llm/status` | Ollama e modelos instalados |
 | `POST` | `/buscar` · `/perguntar` | Busca híbrida e perguntas com citações |
@@ -312,7 +313,9 @@ As cotas gratuitas mudam com frequência. Confira as da sua conta no painel de c
 - **Ordem por tarefa.** *Enriquecer trechos*, *Resumo*, *Descrever figuras* e *Perguntas* têm, cada uma, uma lista ordenada de provedor e modelo. A chamada vai para o primeiro da lista. Se ele falhar (cota esgotada, HTTP 429, fora do ar, JSON inválido), passa para o próximo. Um provedor sem chave é pulado. Depois de um 429, o provedor fica em pausa pelo tempo do `Retry-After`.
 - **Padrão: só local.** Sem configuração, tudo roda no Ollama, como antes. O botão *Usar APIs gratuitas* aplica a ordem Groq → Gemini → OpenRouter → Ollama.
 - **Privacidade.** Com uma API externa na lista, o texto dos trechos (e as imagens, em *Descrever figuras*) é enviado ao provedor.
-- **Chaves.** Podem vir de variável de ambiente (o `docker-compose.yml` repassa as do host) ou ser gravadas pela aba Configurações em `RUMEN_DATA_DIR/config.json`, com permissão 600. A variável de ambiente tem precedência. A API nunca devolve as chaves.
+- **Chaves no `.env`.** Na aba Configurações, você escolhe o provedor, cola a chave e ela é gravada no `.env` local (raiz do projeto, ou `RUMEN_ENV_FILE`; no Docker, `/data/.env`), com permissão 600 e já ignorado pelo git. Passa a valer na hora e é carregada de novo ao iniciar a API e as CLIs. Depois disso, a interface e a API só informam **se** a chave existe e de onde veio, nunca o valor. Uma variável definida no shell antes de iniciar tem precedência e não pode ser trocada pela interface.
+- **Modelos locais.** Para o Ollama, o modelo é escolhido numa lista com o que está instalado, filtrada pela capacidade que o próprio Ollama informa: modelos de texto para enriquecer, resumo e perguntas; só modelos com visão para descrever figuras. Os de embedding não aparecem nessas listas.
+- **Segurança.** A API não tem senha. Por isso o CORS fica fechado (só a própria interface usa a API; para liberar outras origens, use `RUMEN_CORS`) e o Docker publica a porta só em `127.0.0.1`.
 - **Embeddings ficam no Ollama** (`bge-m3`). Trocar o modelo exigiria reindexar a biblioteca, e a maioria das APIs gratuitas não oferece embeddings.
 - Cada trecho registra qual provedor respondeu (`enriquecimento.modelo`, por exemplo `groq:openai/gpt-oss-120b`), e o cache guarda as respostas por provedor e modelo.
 

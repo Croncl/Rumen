@@ -13,9 +13,11 @@ primeiro provedor utilizável; se falhar (cota, fora do ar, JSON inválido), vai
 para o seguinte. Provedor externo sem chave é pulado. O padrão é só o Ollama:
 nenhum texto sai da máquina sem configuração explícita.
 
-Chaves: variável de ambiente (GROQ_API_KEY...) ou gravadas pela interface em
-RUMEN_CONFIG (padrão: RUMEN_DATA_DIR/config.json, permissão 600). A variável
-de ambiente tem precedência. As chaves nunca são devolvidas pela API.
+Chaves: variáveis de ambiente (GROQ_API_KEY...). A interface grava no arquivo
+.env local (RUMEN_ENV_FILE; padrão: .env na raiz do projeto, permissão 600),
+que é carregado ao iniciar; uma variável já definida no shell tem precedência.
+A API só informa se a chave existe e de onde veio, nunca o valor.
+A ordem de provedores fica em RUMEN_CONFIG (padrão: RUMEN_DATA_DIR/config.json).
 
 Embeddings ficam sempre no Ollama: trocar o modelo exigiria reindexar a
 biblioteca, e a maioria das APIs gratuitas não oferece embeddings.
@@ -123,6 +125,52 @@ def _gravar(d: dict) -> None:
     os.replace(tmp, p)
 
 
+# ── Chaves no .env ──────────────────────────────────────────────
+
+def caminho_env() -> Path:
+    raiz = Path(__file__).resolve().parent.parent
+    return Path(os.getenv("RUMEN_ENV_FILE", str(raiz / ".env")))
+
+
+def _ler_env() -> dict:
+    from dotenv import dotenv_values
+    p = caminho_env()
+    return {k: v for k, v in dotenv_values(p).items() if v} if p.exists() else {}
+
+
+# variáveis que já existiam no processo antes de ler o .env (vieram do shell)
+_do_shell: set = set()
+
+
+def carregar_env() -> None:
+    """Lê o .env para os.environ sem sobrescrever o que veio do shell."""
+    with _lock:
+        _do_shell.update(i["env"] for i in PROVEDORES.values()
+                         if i.get("env") and os.getenv(i["env"], "").strip())
+        for k, v in _ler_env().items():
+            if not os.getenv(k, "").strip():
+                os.environ[k] = v
+
+
+def _gravar_env(variavel: str, valor: Optional[str]) -> None:
+    """Insere, troca ou remove `variavel` no .env, preservando o resto do arquivo."""
+    p = caminho_env()
+    linhas = p.read_text("utf-8").splitlines() if p.exists() else []
+    nova = [l for l in linhas
+            if not l.strip().removeprefix("export ").split("=", 1)[0].strip() == variavel]
+    if valor:
+        if any(c in valor for c in "\n\r\"'"):
+            raise ErroConfig("A chave contém caracteres inválidos.")
+        nova.append(f'{variavel}="{valor}"')
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(nova) + ("\n" if nova else ""))
+    os.replace(tmp, p)
+    os.chmod(p, 0o600)
+
+
 def modelo_local_padrao(tarefa: str) -> str:
     from app import llm
     return {"texto": llm.MODELO_TEXTO, "resumo": llm.MODELO_RESUMO,
@@ -156,23 +204,15 @@ def chave(provedor: str) -> Optional[str]:
     info = PROVEDORES.get(provedor) or {}
     if info.get("local"):
         return None
-    env = os.getenv(info.get("env", ""), "").strip()
-    if env:
-        return env
-    with _lock:
-        d = _ler()
-    return (d.get("chaves", {}).get(provedor) or "").strip() or None
+    return os.getenv(info.get("env", ""), "").strip() or None
 
 
 def origem_chave(provedor: str) -> Optional[str]:
+    """"shell" (variável definida antes de iniciar), "env" (arquivo .env) ou None."""
     info = PROVEDORES[provedor]
-    if info.get("local"):
+    if info.get("local") or not chave(provedor):
         return None
-    if os.getenv(info["env"], "").strip():
-        return "ambiente"
-    with _lock:
-        d = _ler()
-    return "configuracao" if (d.get("chaves", {}).get(provedor) or "").strip() else None
+    return "shell" if info["env"] in _do_shell else "env"
 
 
 def utilizavel(provedor: str) -> bool:
@@ -204,15 +244,22 @@ def atualizar(tarefas: Optional[dict] = None, chaves: Optional[dict] = None) -> 
             if t not in TAREFAS:
                 raise ErroConfig(f"Tarefa desconhecida: {t}")
             d.setdefault("tarefas", {})[t] = _validar_cadeia(t, cad)
-        for p, k in (chaves or {}).items():
+        for p in (chaves or {}):
             if p not in PROVEDORES or PROVEDORES[p].get("local"):
                 raise ErroConfig(f"Provedor sem chave: {p!r}")
+            if PROVEDORES[p]["env"] in _do_shell:
+                raise ErroConfig(f"{PROVEDORES[p]['env']} está definida no ambiente do servidor; "
+                                 "altere-a lá (o .env não a substituiria).")
+        if tarefas:
+            _gravar(d)
+        for p, k in (chaves or {}).items():
             k = (k or "").strip()
+            var = PROVEDORES[p]["env"]
+            _gravar_env(var, k or None)
             if k:
-                d.setdefault("chaves", {})[p] = k
+                os.environ[var] = k          # vale na hora, sem reiniciar
             else:
-                d.get("chaves", {}).pop(p, None)
-        _gravar(d)
+                os.environ.pop(var, None)
 
 
 def publico() -> dict:
@@ -229,4 +276,5 @@ def publico() -> dict:
             for p, i in PROVEDORES.items()},
         "ordem_gratuita": {t: cadeia_gratuita(t) for t in TAREFAS},
         "caminho": str(_caminho()),
+        "caminho_env": str(caminho_env()),
     }

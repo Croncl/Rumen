@@ -1280,6 +1280,8 @@ def main():
     llm_grp.add_argument("--idioma", default="português",
                          help="Idioma das descrições/resumos (padrão: português)")
     args = p.parse_args()
+    from app import config
+    config.carregar_env()   # chaves de API do .env local
 
     if not os.path.exists(args.arquivo):
         print(f"❌ Arquivo não encontrado: {args.arquivo}")

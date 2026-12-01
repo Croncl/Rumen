@@ -69,12 +69,15 @@ app = FastAPI(
     license_info={"name": "MIT"},
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# A interface é servida pela própria API (mesma origem): CORS fica fechado, para
+# que outros sites abertos no navegador não usem a API local (e as chaves).
+# Para liberar origens específicas: RUMEN_CORS="http://host1,http://host2".
+_origens = [o.strip() for o in os.getenv("RUMEN_CORS", "").split(",") if o.strip()]
+if _origens:
+    app.add_middleware(CORSMiddleware, allow_origins=_origens,
+                       allow_methods=["*"], allow_headers=["*"])
+
+config.carregar_env()   # chaves de API do .env local
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -256,6 +259,17 @@ def llm_status():
     tarefas["embedding"] = [{**emb, "utilizavel": _ok(emb)}]
     return {"ollama": {"url": llm.OLLAMA_URL, "online": online, "erro": erro},
             "tarefas": tarefas, "pix2tex": _pix2tex()}
+
+
+@app.get("/llm/modelos", tags=["LLM"])
+def llm_modelos():
+    """Modelos instalados no Ollama e quais servem para cada tarefa (pela capacidade)."""
+    try:
+        modelos = llm.modelos_ollama()
+    except llm.ErroLLM as e:
+        return JSONResponse({"online": False, "erro": str(e), "modelos": [], "por_tarefa": {}},
+                            status_code=503)
+    return {"online": True, "modelos": modelos, "por_tarefa": llm.modelos_por_tarefa(modelos)}
 
 
 # ══════════════════════════════════════════════════════════════

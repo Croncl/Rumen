@@ -107,6 +107,8 @@ def carregar_documento(caminho: str) -> dict:
 # ══════════════════════════════════════════════════════════════
 
 def main(argv=None):
+    from app import config
+    config.carregar_env()   # chaves de API do .env local
     p = argparse.ArgumentParser(prog="python -m app.rag", description="Índice e perguntas (RAG)")
     p.add_argument("--indice", help="Arquivo do índice (padrão: RUMEN_INDICE)")
     sub = p.add_subparsers(dest="cmd", required=True)

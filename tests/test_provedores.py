@@ -47,23 +47,44 @@ def test_padrao_e_so_local():
     assert not config.utilizavel("groq")
 
 
-def test_chaves_ficam_protegidas_e_nao_vazam(monkeypatch):
+def test_chaves_vao_para_o_env_e_nao_vazam(monkeypatch):
+    env = config.caminho_env()
+    env.write_text("# meu .env\nOUTRA_COISA=1\nGROQ_API_KEY=antiga\n")
     config.atualizar(chaves={"groq": "gsk-segredo-123"})
-    caminho = config._caminho()
-    assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
+
+    # gravada no .env (só o dono lê), preservando o resto do arquivo
+    assert stat.S_IMODE(os.stat(env).st_mode) == 0o600
+    texto = env.read_text()
+    assert "# meu .env" in texto and "OUTRA_COISA=1" in texto
+    assert texto.count("GROQ_API_KEY") == 1 and 'GROQ_API_KEY="gsk-segredo-123"' in texto
+    assert not config._caminho().exists()          # nada de chave no config.json
+    # vale na hora, sem reiniciar
     assert config.chave("groq") == "gsk-segredo-123"
+
+    # a API só diz que existe e de onde veio
     pub = config.publico()
     assert "gsk-segredo-123" not in json.dumps(pub)
     assert pub["provedores"]["groq"]["tem_chave"] is True
-    assert pub["provedores"]["groq"]["origem_chave"] == "configuracao"
-    # variável de ambiente tem precedência
-    monkeypatch.setenv("GROQ_API_KEY", "do-ambiente")
-    assert config.chave("groq") == "do-ambiente"
-    assert config.origem_chave("groq") == "ambiente"
-    # vazio remove a chave gravada
-    monkeypatch.delenv("GROQ_API_KEY")
+    assert pub["provedores"]["groq"]["origem_chave"] == "env"
+
+    # vazio remove do .env e do processo
     config.atualizar(chaves={"groq": ""})
-    assert config.chave("groq") is None
+    assert "GROQ_API_KEY" not in env.read_text() and config.chave("groq") is None
+    assert "OUTRA_COISA=1" in env.read_text()
+
+    with pytest.raises(config.ErroConfig, match="inválidos"):
+        config.atualizar(chaves={"groq": 'abc"\nX=1'})
+
+
+def test_env_e_carregado_sem_sobrescrever_o_shell(monkeypatch):
+    config.caminho_env().write_text('GEMINI_API_KEY="do-arquivo"\nGROQ_API_KEY="do-arquivo"\n')
+    monkeypatch.setenv("GROQ_API_KEY", "do-shell")
+    config.carregar_env()
+    assert config.chave("gemini") == "do-arquivo" and config.origem_chave("gemini") == "env"
+    assert config.chave("groq") == "do-shell" and config.origem_chave("groq") == "shell"
+    # a do shell não pode ser trocada pela interface (o .env não a substituiria)
+    with pytest.raises(config.ErroConfig, match="ambiente do servidor"):
+        config.atualizar(chaves={"groq": "nova"})
 
 
 def test_validacao_da_configuracao():
@@ -180,3 +201,35 @@ def test_api_config():
     assert c.put("/config", json={"tarefas": {"texto": []}}).status_code == 422
     r = c.post("/config/testar", json={"provedor": "groq", "modelo": "x"}).json()
     assert r["ok"] is False and "chave" in r["erro"]
+
+
+def test_modelos_do_ollama_por_tarefa(monkeypatch):
+    modelos = [
+        {"nome": "bge-m3:latest", "tamanho": "567M", "familia": "bert", "capacidades": ["embedding"]},
+        {"nome": "phi3:mini", "tamanho": "3.8B", "familia": "phi3", "capacidades": ["completion"]},
+        {"nome": "gemma4:12b", "tamanho": "12B", "familia": "gemma4",
+         "capacidades": ["completion", "vision", "tools"]},
+    ]
+    t = llm.modelos_por_tarefa(modelos)
+    assert t["texto"] == t["resumo"] == t["resposta"] == ["phi3:mini", "gemma4:12b"]
+    assert t["visao"] == ["gemma4:12b"]
+    assert t["embedding"] == ["bge-m3:latest"]
+    # Ollama antigo (sem capacidades): o modelo entra em todas as listas
+    antigo = [{"nome": "x", "tamanho": None, "familia": None, "capacidades": None}]
+    assert all(v == ["x"] for v in llm.modelos_por_tarefa(antigo).values())
+
+    monkeypatch.setattr(llm, "modelos_ollama", lambda: modelos)
+    r = TestClient(app).get("/llm/modelos").json()
+    assert r["online"] and r["por_tarefa"]["visao"] == ["gemma4:12b"]
+
+    def offline():
+        raise llm.ErroLLM("Ollama indisponível")
+    monkeypatch.setattr(llm, "modelos_ollama", offline)
+    r = TestClient(app).get("/llm/modelos")
+    assert r.status_code == 503 and r.json()["online"] is False
+
+
+def test_cors_fechado_por_padrao():
+    r = TestClient(app).options("/config", headers={
+        "Origin": "https://site-qualquer.example", "Access-Control-Request-Method": "PUT"})
+    assert "access-control-allow-origin" not in r.headers

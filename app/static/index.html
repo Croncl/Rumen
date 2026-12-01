@@ -312,7 +312,7 @@
         .cfg-tarefa .sec-title { margin-bottom: 0.5rem; }
         .cfg-item { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.45rem; }
         .cfg-item select, .cfg-item input { width: auto; flex: 1 1 160px; min-width: 0; padding: 0.5rem 0.7rem; font-size: 0.9rem; }
-        .cfg-item input { flex: 2 1 220px; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+        .cfg-item input, .cfg-item .cfg-modelo { flex: 2 1 220px; font-family: ui-monospace, monospace; font-size: 0.85rem; }
         .cfg-ordem { color: var(--text-muted); width: 1.2rem; text-align: right; }
         .cfg-botoes { display: flex; gap: 0.3rem; }
         .llm-pill { cursor: pointer; }
@@ -519,8 +519,22 @@
 
             <div class="glass-panel">
                 <h2 class="panel-title">Chaves de API</h2>
-                <p class="muted small" style="margin-bottom:1rem">Gravadas só neste servidor (<code id="cfg-caminho"></code>, legível só pelo seu usuário) e nunca exibidas de volta. Uma variável de ambiente com o mesmo nome tem precedência.</p>
-                <div class="list" id="cfg-chaves"><div class="empty">Carregando...</div></div>
+                <p class="muted small" style="margin-bottom:1rem">A chave é gravada no arquivo <code id="cfg-env"></code> deste servidor (legível só pelo seu usuário) e passa a valer na hora. Depois disso, a interface só mostra <em>se</em> ela existe, nunca o valor.</p>
+                <form class="row" id="chave-form" autocomplete="off">
+                    <div class="control-group" style="flex:1;min-width:200px">
+                        <label for="chave-prov">Provedor</label>
+                        <select id="chave-prov"></select>
+                    </div>
+                    <div class="control-group grow" style="flex:2;min-width:240px">
+                        <label for="chave-valor">Chave</label>
+                        <input type="password" id="chave-valor" placeholder="cole a chave aqui" autocomplete="new-password" spellcheck="false">
+                    </div>
+                    <div class="row" style="gap:0.8rem;align-items:center">
+                        <button class="btn btn-primary" type="submit">Salvar no .env</button>
+                        <a class="linklike" id="chave-link" target="_blank" rel="noopener" hidden>obter chave ↗</a>
+                    </div>
+                </form>
+                <div class="list" id="cfg-chaves" style="margin-top:1.2rem"><div class="empty">Carregando...</div></div>
             </div>
         </section>
     </main>
@@ -1137,14 +1151,15 @@
     // ══════════════════════ Configurações ══════════════════════
     let cfg = null;          // resposta de GET /config
     let cadeias = {};        // edição local: {tarefa: [{provedor, modelo}]}
+    let locais = null;       // GET /llm/modelos: modelos do Ollama por tarefa
 
     async function carregarConfig() {
         try {
-            cfg = await api('/config');
+            [cfg, locais] = await Promise.all([api('/config'), api('/llm/modelos').catch(() => null)]);
             cadeias = Object.fromEntries(Object.entries(cfg.tarefas).map(([t, v]) => [t, v.cadeia.map(i => ({ ...i }))]));
             renderTarefas();
             renderChaves();
-            $('#cfg-caminho').textContent = cfg.caminho;
+            $('#cfg-env').textContent = cfg.caminho_env;
             const emb = ultimoStatus && ultimoStatus.tarefas.embedding[0];
             $('#cfg-fixos').innerHTML = `Embeddings: <strong>${esc(emb ? emb.modelo : 'bge-m3')}</strong> no Ollama, sempre local (trocar o modelo exigiria reindexar a biblioteca).
                 Fórmulas: pix2tex local, ${ultimoStatus && ultimoStatus.pix2tex ? 'instalado' : '<span style="color:var(--accent)">não instalado</span> (pip install -r requirements-formulas.txt)'}.`;
@@ -1164,6 +1179,22 @@
         return p.tem_chave ? ['ok', 'chave ok'] : ['err', 'sem chave'];
     }
 
+    // Ollama: lista dos modelos instalados que servem para a tarefa (texto ou visão).
+    // APIs externas: campo livre (os modelos mudam com frequência).
+    function campoModelo(t, i) {
+        if (i.provedor === 'ollama' && locais && locais.online) {
+            const nomes = locais.por_tarefa[t] || [];
+            const info = Object.fromEntries(locais.modelos.map(m => [m.nome, m]));
+            const opts = nomes.map(n => `<option value="${esc(n)}" ${n === i.modelo ? 'selected' : ''}>${esc(n)}${info[n].tamanho ? ' · ' + esc(info[n].tamanho) : ''}</option>`);
+            if (i.modelo && !nomes.includes(i.modelo)) {
+                opts.unshift(`<option value="${esc(i.modelo)}" selected>${esc(i.modelo)} (${info[i.modelo] ? 'não serve para esta tarefa' : 'não instalado'})</option>`);
+            }
+            if (!opts.length) opts.push(`<option value="" selected>nenhum modelo ${t === 'visao' ? 'com visão' : 'de texto'} instalado</option>`);
+            return `<select data-campo="modelo" class="cfg-modelo">${opts.join('')}</select>`;
+        }
+        return `<input data-campo="modelo" value="${esc(i.modelo)}" placeholder="modelo" autocomplete="off" spellcheck="false">`;
+    }
+
     function renderTarefas() {
         const opcoes = (sel) => Object.entries(cfg.provedores).map(([id, p]) =>
             `<option value="${id}" ${id === sel ? 'selected' : ''}>${esc(p.nome)}</option>`).join('');
@@ -1175,7 +1206,7 @@
                     return `<div class="cfg-item" data-t="${t}" data-n="${n}">
                         <span class="cfg-ordem">${n + 1}</span>
                         <select data-campo="provedor">${opcoes(i.provedor)}</select>
-                        <input data-campo="modelo" value="${esc(i.modelo)}" placeholder="modelo" autocomplete="off" spellcheck="false">
+                        ${campoModelo(t, i)}
                         <span class="tag ${cls}">${esc(rot)}</span>
                         <span class="cfg-botoes">
                             <button class="btn btn-secondary btn-sm" data-acao="testar" title="Fazer uma chamada de teste">Testar</button>
@@ -1195,7 +1226,10 @@
         const alvo = cadeias[item.dataset.t][Number(item.dataset.n)];
         alvo[e.target.dataset.campo] = e.target.value.trim();
         if (e.target.dataset.campo === 'provedor') {   // sugere o modelo padrão do provedor
-            alvo.modelo = cfg.provedores[alvo.provedor].modelos[item.dataset.t] || '';
+            const t = item.dataset.t;
+            const padrao = cfg.provedores[alvo.provedor].modelos[t] || '';
+            const instalados = (alvo.provedor === 'ollama' && locais && locais.por_tarefa[t]) || [];
+            alvo.modelo = !instalados.length || instalados.includes(padrao) ? padrao : instalados[0];
             renderTarefas();
         }
     });
@@ -1246,37 +1280,56 @@
     });
 
     function renderChaves() {
-        $('#cfg-chaves').innerHTML = Object.entries(cfg.provedores).filter(([, p]) => !p.local).map(([id, p]) => `
-            <div class="card" data-prov="${id}">
+        const externos = Object.entries(cfg.provedores).filter(([, p]) => !p.local);
+        const sel = $('#chave-prov');
+        const atual = sel.value;
+        sel.innerHTML = externos.map(([id, p]) =>
+            `<option value="${id}">${esc(p.nome)} (${esc(p.env)})</option>`).join('');
+        if (atual) sel.value = atual;
+        atualizarLinkChave();
+        $('#cfg-chaves').innerHTML = externos.map(([id, p]) => {
+            const origem = { env: 'no .env', shell: 'no ambiente do servidor' }[p.origem_chave];
+            return `<div class="card" data-prov="${id}">
                 <div class="card-head">
                     <div style="min-width:0"><div class="card-title">${esc(p.nome)}
                         <span class="tag ${p.gratuito === 'não' ? '' : 'ok'}">grátis: ${esc(p.gratuito)}</span></div>
-                        <div class="card-sub">${esc(p.nota || '')}</div></div>
-                    <span class="tag ${p.tem_chave ? 'ok' : ''}">${p.tem_chave
-                        ? (p.origem_chave === 'ambiente' ? `✓ via ${esc(p.env)}` : '✓ chave gravada') : 'sem chave'}</span>
+                        <div class="card-sub"><code>${esc(p.env)}</code> · ${esc(p.nota || '')}</div></div>
+                    <div class="row" style="gap:0.5rem;flex-wrap:nowrap">
+                        <span class="tag ${p.tem_chave ? 'ok' : ''}">${p.tem_chave ? `✓ definida ${origem}` : 'não definida'}</span>
+                        ${p.origem_chave === 'env' ? '<button class="btn btn-secondary btn-sm" data-acao="remover-chave">Remover</button>' : ''}
+                    </div>
                 </div>
-                <div class="row" style="margin-top:0.8rem">
-                    <input class="grow" type="password" placeholder="${esc(p.env)}" autocomplete="off" data-chave>
-                    <button class="btn btn-secondary btn-sm" data-acao="salvar-chave">Salvar</button>
-                    ${p.origem_chave === 'configuracao' ? '<button class="btn btn-secondary btn-sm" data-acao="remover-chave">Remover</button>' : ''}
-                    ${p.painel ? `<a class="linklike" href="${esc(p.painel)}" target="_blank" rel="noopener">obter chave ↗</a>` : ''}
-                </div>
-            </div>`).join('');
+            </div>`;
+        }).join('');
     }
-    $('#cfg-chaves').addEventListener('click', async e => {
-        const b = e.target.closest('[data-acao]');
-        if (!b) return;
-        const card = b.closest('[data-prov]'), prov = card.dataset.prov;
-        const valor = b.dataset.acao === 'remover-chave' ? '' : card.querySelector('[data-chave]').value.trim();
-        if (b.dataset.acao === 'salvar-chave' && !valor) return showToast('Cole a chave primeiro.', true);
+    function atualizarLinkChave() {
+        const p = cfg && cfg.provedores[$('#chave-prov').value];
+        const a = $('#chave-link');
+        a.hidden = !(p && p.painel);
+        if (p && p.painel) a.href = p.painel;
+    }
+    $('#chave-prov').addEventListener('change', atualizarLinkChave);
+
+    async function gravarChave(prov, valor) {
         try {
             cfg = await api('/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                                          body: JSON.stringify({ chaves: { [prov]: valor } }) });
-            showToast(valor ? `Chave de ${cfg.provedores[prov].nome} gravada.` : 'Chave removida.');
+            showToast(valor ? `Chave de ${cfg.provedores[prov].nome} gravada no .env.` : 'Chave removida do .env.');
             renderChaves();
             await checarLLM();
             renderTarefas();
-        } catch (err) { showToast(err.message, true); }
+            return true;
+        } catch (err) { showToast(err.message, true); return false; }
+    }
+    $('#chave-form').addEventListener('submit', async e => {
+        e.preventDefault();
+        const campo = $('#chave-valor'), valor = campo.value.trim();
+        if (!valor) return showToast('Cole a chave primeiro.', true);
+        if (await gravarChave($('#chave-prov').value, valor)) campo.value = '';   // não fica na tela
+    });
+    $('#cfg-chaves').addEventListener('click', e => {
+        const b = e.target.closest('[data-acao="remover-chave"]');
+        if (b) gravarChave(b.closest('[data-prov]').dataset.prov, '');
     });
 
     // ══════════════════════ início ══════════════════════

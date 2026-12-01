@@ -339,3 +339,46 @@ def testar(provedor: str, modelo: str) -> dict:
     else:
         chat_json_externo(provedor, modelo, prompt, schema, max_tokens=20)
     return {"ok": True, "segundos": round(time.time() - t0, 2)}
+
+
+# ══════════════════════════════════════════════════════════════
+# Modelos instalados no Ollama, por capacidade
+# ══════════════════════════════════════════════════════════════
+
+_capacidades: dict = {}   # (nome, digest) → lista de capacidades (não muda para o mesmo digest)
+
+
+def modelos_ollama() -> list:
+    """[{nome, tamanho, familia, capacidades}] dos modelos instalados. As
+    capacidades ("completion", "vision", "embedding"...) vêm de /api/show
+    (Ollama ≥ 0.6); em versões antigas ficam None."""
+    req = urllib.request.Request(f"{OLLAMA_URL}/api/tags")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            tags = json.load(r).get("models", [])
+    except Exception as e:
+        raise ErroLLM(f"Ollama indisponível em {OLLAMA_URL}: {e}") from e
+    saida = []
+    for m in tags:
+        k = (m["name"], m.get("digest"))
+        if k not in _capacidades:
+            try:
+                _capacidades[k] = _post("/api/show", {"model": m["name"]}, timeout=10).get("capabilities")
+            except ErroLLM:
+                _capacidades[k] = None
+        det = m.get("details") or {}
+        saida.append({"nome": m["name"], "tamanho": det.get("parameter_size"),
+                      "familia": det.get("family"), "capacidades": _capacidades[k]})
+    return sorted(saida, key=lambda x: x["nome"])
+
+
+def modelos_por_tarefa(modelos: list) -> dict:
+    """Quais modelos servem para cada tarefa: texto → "completion",
+    figuras → "vision", embeddings → "embedding". Sem capacidades
+    (Ollama antigo), o modelo entra em todas as listas."""
+    def tem(m, cap):
+        return m["capacidades"] is None or cap in m["capacidades"]
+    texto = [m["nome"] for m in modelos if tem(m, "completion")]
+    return {"texto": texto, "resumo": texto, "resposta": texto,
+            "visao": [m["nome"] for m in modelos if tem(m, "vision")],
+            "embedding": [m["nome"] for m in modelos if tem(m, "embedding")]}

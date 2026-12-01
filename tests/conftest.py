@@ -1,12 +1,21 @@
 import json
+import os
+import tempfile
 
 import pytest
+
+# Definido antes de importar o app: o carregamento do .env na inicialização da API
+# nunca lê o .env real (com as chaves de API) durante os testes.
+os.environ["RUMEN_ENV_FILE"] = os.path.join(tempfile.mkdtemp(prefix="rumen-teste-"), ".env")
 
 
 @pytest.fixture(autouse=True)
 def config_isolada(tmp_path, monkeypatch):
     """Nenhum teste lê ou grava a configuração real (chaves de API, ordem de provedores)."""
     monkeypatch.setenv("RUMEN_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("RUMEN_ENV_FILE", str(tmp_path / ".env"))
+    from app import config
+    monkeypatch.setattr(config, "_do_shell", set())
     for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN"):
         monkeypatch.delenv(var, raising=False)
 
