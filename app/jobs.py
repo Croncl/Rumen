@@ -90,9 +90,13 @@ class UsoIA:
         self.uso: dict = {}         # "provedor:modelo" → {provedor, modelo, local, chamadas, cache}
         self.fallbacks: list = []   # últimos eventos em que o primeiro da ordem não respondeu
         self.pulados: dict = {}     # trechos sem conteúdo que nem foram ao LLM, por tipo
+        self.fatiamento: dict = {}  # tipo de documento e estratégia de fatiamento
 
     def registrar(self, ev: dict) -> None:
         with self._lock:
+            if ev.get("fatiamento"):
+                self.fatiamento = ev["fatiamento"]
+                return
             if ev.get("pulado"):
                 self.pulados[ev["pulado"]] = self.pulados.get(ev["pulado"], 0) + 1
                 return
@@ -114,7 +118,8 @@ class UsoIA:
     def resumo(self) -> dict:
         with self._lock:
             return {"atual": self.atual, "uso": list(self.uso.values()),
-                    "fallbacks": list(self.fallbacks), "pulados": dict(self.pulados)}
+                    "fallbacks": list(self.fallbacks), "pulados": dict(self.pulados),
+                    "fatiamento": dict(self.fatiamento)}
 
 
 def criar(arquivo_tmp: Path, nome: str, funcao: Callable, **kwargs) -> str:

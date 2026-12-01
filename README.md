@@ -217,6 +217,25 @@ Como os blocos são montados:
 - **Tabelas** viram chunks próprios em Markdown. **Figuras** ficam referenciadas por id (o base64 só sai com `imagens_base64=true`).
 - O campo `contexto` serve para ser prefixado ao texto antes de gerar o embedding.
 
+### 📑 Fatiamento adaptativo por tipo de documento
+
+O Rumen escolhe a estratégia de fatiamento pelo tipo de documento. Detecta o tipo automaticamente e, quando não reconhece nada específico, usa o fatiamento por seção de sempre.
+
+| Tipo | Como é reconhecido | Como é fatiado |
+|---|---|---|
+| **Legislação** (leis, INs, decretos, portarias) | linhas começando com "Art. Nº", **em sequência** (1º, 2º, 3º…) | Por artigo, com §, incisos e alíneas juntos. Hierarquia Livro › Título › Capítulo › Seção como seção do trecho. Artigos curtos são agrupados. Artigo longo é dividido repetindo o início do caput ("Art. 8º Considera-se… (continuação)"). |
+| **Ofício/nota** (ofícios, notas, memorandos, pareceres) | cabeçalho "Ofício nº", "Nota Técnica nº"… e "Assunto:" | Curto: 1 ou 2 trechos inteiros. Longo: por item numerado ("1.", "2.1."), com o assunto no contexto de cada trecho. |
+| **Material de estudo** (livros, apostilas, manuais) | sumário (bookmarks) ou títulos | Por capítulo e seção (o comportamento de sempre). |
+| **Slides** | páginas em paisagem com pouco texto | Um trecho por slide, juntando slides vizinhos muito curtos, com o título do slide como seção. |
+| **Outro** | nenhum padrão claro | Por seção quando houver, senão por tamanho. |
+
+- **Detecção conservadora.** A estratégia especial só é usada com sinal forte. Na legislação, os artigos precisam vir em sequência, e remissões ("nos termos do art. 12") nunca abrem trecho novo. Na dúvida, fica o comportamento atual.
+- **Documentos mistos por região.** Numa norma com anexos, ou numa resolução seguida de um manual, só a parte em artigos é fatiada por artigo; o resto segue o critério normal.
+- **O limite de tokens vale sempre.** Nenhum artigo, item ou slide é cortado ao meio se couber num trecho.
+- **Metadados.** Cada trecho traz `itens` (por exemplo `["Art. 2º", "Art. 3º"]`), que também entram no `contexto` usado no embedding. O documento registra o tipo usado em `fatiamento`.
+- **Escolha manual.** Campo *Tipo de documento* na interface; `tipo_documento` em `/ingest` e `/jobs`; `--tipo-documento` na CLI.
+- Calibrado com 8 normas (937 artigos, nenhum perdido ou cortado sem necessidade), um ofício-circular, aulas em slides, um manual e artigos científicos. Para material de estudo e genérico, os trechos são idênticos aos de antes.
+
 ### 🧮 Fórmulas em LaTeX
 
 Em artigos e livros técnicos, as equações saem do PDF como texto quebrado:
@@ -387,6 +406,7 @@ app/
 ├── extractor.py    # extração (PDF, .ipynb, imagens) + CLI
 ├── ingest.py       # documento rumen.documento/v1, figuras vetoriais, deduplicação
 ├── chunking.py     # chunks por seção com limite de tokens e overlap
+├── fatiamento.py   # fatiamento adaptativo: legislação, ofício, slides, material
 ├── limpeza.py      # cabeçalhos/rodapés, hifenização, caracteres
 ├── formulas.py     # fórmulas em destaque → LaTeX (detecção + pix2tex)
 ├── enriquecer.py   # descrição de figuras, resumos, embeddings (Ollama)

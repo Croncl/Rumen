@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from app import extractor as ext
-from app.chunking import contar_tokens, dividir, nome_tokenizador
+from app.chunking import contar_tokens, nome_tokenizador
 from app.limpeza import limpar_caracteres
 
 SCHEMA = "rumen.documento/v1"
@@ -50,6 +50,7 @@ class Documento:
     figuras: list = field(default_factory=list)
     tabelas: list = field(default_factory=list)
     formulas: list = field(default_factory=list)
+    fatiamento: dict = field(default_factory=dict)   # tipo de documento e estratégia usada
     metadados: dict = field(default_factory=dict)
     avisos: list = field(default_factory=list)
     estatisticas: dict = field(default_factory=dict)
@@ -348,8 +349,10 @@ def _figuras_vetoriais(pdf_path: str, paginas: Optional[list], figs_raster: list
 
 def _ingerir_pdf(caminho, paginas, metodo, figuras, tabelas, tabelas_ocr,
                  ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais=False,
-                 formulas=None):
+                 formulas=None, estatisticas=None):
     diag = ext.diagnosticar(caminho)
+    if estatisticas is not None:   # sinal para o fatiamento (slides)
+        estatisticas["fracao_paisagem"] = diag.get("fracao_paisagem", 0.0)
     if diag.get("reparado"):
         avisos.append("PDF com estrutura danificada; reparado automaticamente na leitura.")
     if diag.get("aviso_tabelas"):
@@ -452,6 +455,7 @@ def ingerir(
     sha = _sha256(caminho)
     avisos: list = []
 
+    extras: dict = {}
     coletor = None
     if formulas and tipo == "pdf":
         from app.formulas import Coletor
@@ -462,7 +466,7 @@ def ingerir(
     if tipo == "pdf":
         r = _ingerir_pdf(caminho, paginas, metodo, figuras, tabelas, tabelas_ocr,
                          ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais,
-                         coletor)
+                         coletor, extras)
     elif tipo == "ipynb":
         r = _ingerir_ipynb(caminho, paginas)
     else:
@@ -508,7 +512,8 @@ def ingerir(
         metadados={k: str(v) for k, v in (meta or {}).items() if v not in (None, "")},
         avisos=avisos,
         estatisticas={"caracteres_extraidos": brutos,
-                      "caracteres_apos_limpeza": sum(len(t) for t in texto.values())},
+                      "caracteres_apos_limpeza": sum(len(t) for t in texto.values()),
+                      **extras},
     )
 
 
@@ -544,16 +549,24 @@ def gerar_chunks(
     overlap_tokens: int = 100,
     incluir_tabelas: bool = True,
     rotular_paginas: bool = False,
+    tipo_documento: str = "auto",
 ) -> list:
-    """Divide o Documento em chunks (dicts) com metadados estáveis para RAG."""
+    """
+    Divide o Documento em chunks (dicts) com metadados estáveis para RAG.
+    `tipo_documento`: "auto" (detecta) ou legislacao | oficio | material |
+    slides | generico — ver app/fatiamento.py. O tipo usado fica em
+    `doc.fatiamento`.
+    """
+    from app import fatiamento
     rotulo = None
     if rotular_paginas:
         nome = "Célula" if doc.tipo == "ipynb" else "Página"
         rotulo = lambda p: f"[{nome} {p}]"  # noqa: E731
 
-    brutos = dividir(doc.paginas, doc.headings, max_tokens=max_tokens,
-                     overlap_tokens=overlap_tokens, rotulo_pagina=rotulo,
-                     prosa=doc.tipo != "ipynb")
+    det = fatiamento.escolher(doc, tipo_documento)
+    brutos = fatiamento.fatiar(doc, det, max_tokens=max_tokens,
+                               overlap_tokens=overlap_tokens, rotulo_pagina=rotulo)
+    doc.fatiamento = det.para_dict()
 
     # Cada figura vai para o primeiro chunk que cobre sua página.
     figs_por_pag: dict = {}
@@ -572,6 +585,8 @@ def gerar_chunks(
         if eqs:
             extra["formulas"] = [f["id"] for f in eqs if f["pagina"] in c.paginas
                                  and f"$${f['latex']}$$" in c.texto]
+        if c.rotulos:   # artigos, itens ou slides contidos no trecho
+            extra["itens"] = c.rotulos
         chunks.append(_chunk_dict(doc, len(chunks) + 1, "texto", c.texto, c.tokens,
                                   c.paginas, c.secao, figs, **extra))
 
@@ -606,6 +621,13 @@ def gerar_chunks(
     return chunks
 
 
+def _faixa(itens) -> list:
+    """["Art. 2º", "Art. 3º", "Art. 4º"] → ["Art. 2º a Art. 4º"] (para o contexto)."""
+    if not itens:
+        return []
+    return [itens[0] if len(itens) == 1 else f"{itens[0]} a {itens[-1]}"]
+
+
 def _chunk_dict(doc, indice, tipo, texto, tokens, paginas, secao, figuras, **extra) -> dict:
     d = {
         "id": f"{doc.doc_id}-{indice:04d}",
@@ -618,7 +640,7 @@ def _chunk_dict(doc, indice, tipo, texto, tokens, paginas, secao, figuras, **ext
         "paginas": paginas,
         "secao": secao,
         # string pronta para prefixar o texto antes de gerar embeddings
-        "contexto": " > ".join([doc.titulo, *secao]),
+        "contexto": " > ".join([doc.titulo, *secao, *_faixa(extra.get("itens"))]),
         "figuras": figuras,
     }
     d.update(extra)
@@ -649,6 +671,7 @@ def para_dict(doc: Documento, chunks: Optional[list] = None,
         "figuras": [_figura_publica(f, incluir_base64) for f in doc.figuras],
         "tabelas": [{k: v for k, v in t.items() if k != "html"} for t in doc.tabelas],
         "formulas": doc.formulas,
+        "fatiamento": doc.fatiamento,
         "avisos": doc.avisos,
         "tokenizador": nome_tokenizador(),
         "estatisticas": dict(doc.estatisticas),

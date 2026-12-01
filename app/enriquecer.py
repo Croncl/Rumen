@@ -403,6 +403,7 @@ def executar(caminho: str, nome: Optional[str] = None, etapas: Optional[Etapas] 
         descrever_figuras(doc, idioma=idioma, progresso=progresso)
 
     chunks = ing.gerar_chunks(doc, **chunk_kwargs)
+    llm._notificar(fatiamento=doc.fatiamento)   # aparece no card do job
 
     resumo = None
     if etapas.enriquecer:

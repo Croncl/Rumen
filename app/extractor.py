@@ -197,6 +197,9 @@ def diagnosticar(pdf_path: str) -> dict:
             raise ErroArquivo("PDF danificado ou vazio: nenhuma página legível.")
         info["reparado"] = bool(doc.is_repaired)
         info["paginas"] = len(doc)
+        # páginas em paisagem: um dos sinais de apresentação (slides)
+        info["fracao_paisagem"] = round(
+            sum(1 for p in doc if p.rect.width > p.rect.height) / len(doc), 3)
         info["metadados"] = {k: v for k, v in doc.metadata.items() if v}
 
         amostras = []
@@ -1308,6 +1311,9 @@ def main():
                    help="Aplica OCR nas figuras extraídas (requer pytesseract)")
     p.add_argument("--diagnostico", action="store_true",
                    help="Apenas exibe diagnóstico, sem extrair")
+    p.add_argument("--tipo-documento", default="auto",
+                   choices=["auto", "legislacao", "oficio", "material", "slides", "generico"],
+                   help="Estratégia de fatiamento (só --modo jsonl): auto detecta pelo conteúdo")
     p.add_argument("--formulas", action="store_true",
                    help="Fórmulas em destaque → LaTeX com pix2tex (só --modo jsonl, PDF digital)")
     llm_grp = p.add_argument_group("LLM (Ollama) — só com --modo jsonl")
@@ -1388,7 +1394,8 @@ def main():
                                    tamanho_min_img=args.tamanho_min_img, dpi=args.dpi,
                                    formulas=args.formulas),
                 chunk_kwargs=dict(max_tokens=args.tokens or 800,
-                                  overlap_tokens=100 if args.overlap is None else args.overlap))
+                                  overlap_tokens=100 if args.overlap is None else args.overlap,
+                                  tipo_documento=args.tipo_documento))
         except (ErroLLM, ErroFormulas) as e:
             print(f"\n❌ {e}")
             sys.exit(2)
@@ -1406,6 +1413,12 @@ def main():
             print(f"   🔎 Indexado: {r['chunks']} chunks ({r['com_embedding']} com embedding)")
         if d.get("resumo"):
             print(f"\n📝 Resumo do documento:\n{d['resumo']['documento']['resumo']}\n")
+        fat = d.get("fatiamento") or {}
+        if fat:
+            origem = "detectado automaticamente" if fat.get("automatico") else "escolhido"
+            print(f"   📑 Fatiamento: {fat['nome']} ({fat['como']}), {origem}")
+            if fat.get("aviso"):
+                print(f"   ⚠️  {fat['aviso']}")
         print(f"✅ {len(chunks)} chunks: {saida}  (+ {Path(saida).with_suffix('.doc.json')})")
         return
 

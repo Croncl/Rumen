@@ -205,6 +205,8 @@ async def ingest(
     imagens_base64: bool = Form(False, description="Inclui o base64 das figuras no JSON"),
     incluir_paginas: bool = Form(False, description="Inclui o texto bruto por página"),
     formulas: bool = Form(False, description="Fórmulas em destaque → LaTeX (pix2tex; só PDF digital)"),
+    tipo_documento: Literal["auto", "legislacao", "oficio", "material", "slides", "generico"] = Form(
+        "auto", description="Estratégia de fatiamento: auto (detecta) ou o tipo do documento"),
 ):
     """
     Porta de entrada para outras aplicações (RAG, agentes, análises).
@@ -226,7 +228,7 @@ async def ingest(
                               tabelas=tabelas, tabelas_ocr=tabelas_ocr, ocr_figuras=ocr_figuras,
                               formulas=formulas)
             return doc, ing.gerar_chunks(doc, max_tokens=max_tokens, overlap_tokens=overlap,
-                                         incluir_tabelas=tabelas)
+                                         incluir_tabelas=tabelas, tipo_documento=tipo_documento)
 
         try:
             doc, chunks = await run_in_threadpool(_processar)
@@ -360,6 +362,8 @@ async def criar_job(
     idioma: str = Form("português", description="Idioma das descrições e resumos"),
     indexar: bool = Form(True, description="Indexa o resultado para /buscar e /perguntar"),
     formulas: bool = Form(False, description="Fórmulas em destaque → LaTeX (pix2tex; só PDF digital)"),
+    tipo_documento: Literal["auto", "legislacao", "oficio", "material", "slides", "generico"] = Form(
+        "auto", description="Estratégia de fatiamento: auto (detecta) ou o tipo do documento"),
 ):
     """
     Inicia o processamento completo em segundo plano e devolve o `id` do job.
@@ -392,7 +396,7 @@ async def criar_job(
         ingest_kwargs={"paginas": pags, "metodo": metodo, "tabelas": tabelas,
                        "formulas": formulas},
         chunk_kwargs={"max_tokens": max_tokens, "overlap_tokens": overlap,
-                      "incluir_tabelas": tabelas})
+                      "incluir_tabelas": tabelas, "tipo_documento": tipo_documento})
     return {"id": job_id, "status": f"/jobs/{job_id}", "resultado": f"/jobs/{job_id}/resultado"}
 
 

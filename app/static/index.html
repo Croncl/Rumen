@@ -313,6 +313,19 @@
         .ia-onde.local { background: rgba(74,222,128,0.08); border-color: rgba(74,222,128,0.30); }
         .ia-box .tags { margin-top: 0.5rem; }
         .ia-fallbacks { margin-top: 0.5rem; line-height: 1.5; }
+        .tipo-dica { margin-top: 0.35rem; line-height: 1.4; }
+        .ajuda { margin-top: 0.35rem; }
+        .ajuda summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+            width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 1px solid var(--glass-border);
+            color: var(--text-muted); font-size: 0.75rem; font-weight: 700; }
+        .ajuda summary::-webkit-details-marker { display: none; }
+        .ajuda[open] summary, .ajuda summary:hover { color: var(--primary); border-color: var(--primary); }
+        .ajuda-corpo { margin-top: 0.5rem; padding: 0.8rem; border-radius: 8px; background: var(--field-bg);
+            border: 1px solid var(--glass-border); font-size: 0.85rem; line-height: 1.5; }
+        .ajuda-exemplos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.6rem; margin-top: 0.6rem; }
+        .ajuda-rotulo { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.25rem; }
+        .ajuda pre { margin: 0; padding: 0.5rem 0.6rem; border-radius: 6px; background: rgba(0,0,0,0.25);
+            font-family: ui-monospace, monospace; font-size: 0.75rem; white-space: pre-wrap; overflow-x: auto; }
         .section-title { font-size: 1rem; font-weight: 600; margin: 1.4rem 0 0.2rem; }
         .cfg-tarefa { margin-bottom: 1.3rem; }
         .cfg-tarefa .sec-title { margin-bottom: 0.5rem; }
@@ -411,6 +424,43 @@
                         <div><strong>Descrever figuras</strong><span>Modelo de visão; é a etapa mais lenta</span></div></label>
                 </div>
                 <div class="controls" id="ia-ajustes" hidden>
+                    <div class="control-group">
+                        <label for="j-tipo">Tipo de documento</label>
+                        <select id="j-tipo">
+                            <option value="auto">Automático (recomendado)</option>
+                            <option value="legislacao">Legislação</option>
+                            <option value="oficio">Ofício/nota</option>
+                            <option value="material">Material de estudo</option>
+                            <option value="slides">Slides</option>
+                            <option value="generico">Outro (genérico)</option>
+                        </select>
+                        <div class="tipo-dica small muted" id="tipo-dica"></div>
+                        <details class="ajuda" id="ajuda-oficio" hidden>
+                            <summary title="O que diferencia um ofício/nota de uma norma?" aria-label="Ajuda sobre ofício/nota">?</summary>
+                            <div class="ajuda-corpo">
+                                <p><strong>Ofícios, notas, memorandos e pareceres</strong> não seguem a
+                                <em>técnica legislativa</em> (estruturação normativa). Não têm artigos, parágrafos e
+                                incisos: o texto é organizado em <strong>itens numerados</strong>, e o Rumen fatia por
+                                item, repetindo o assunto em cada trecho.</p>
+                                <div class="ajuda-exemplos">
+                                    <div><div class="ajuda-rotulo">Legislação (estruturação normativa)</div>
+<pre>CAPÍTULO I – DA INSCRIÇÃO
+Art. 8º Considera-se inscrição…
+§ 1º Para o empregado doméstico…
+I - empregado: pelo empregador…
+a) por ato próprio…
+Art. 9º O cadastro dos segurados…</pre></div>
+                                    <div><div class="ajuda-rotulo">Ofício/nota (itens numerados)</div>
+<pre>Ofício-Circular nº 8/DIRBEN/INSS
+Assunto: Alterações do fluxo de…
+1. Trata-se de orientação sobre…
+2. Desde 29/05/2019, o requerimento…
+2.1. Com a publicação da Portaria…
+3. Ficam alterados…</pre></div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
                     <div class="control-group">
                         <label for="j-tokens">Tokens por trecho</label>
                         <input type="number" id="j-tokens" value="800" min="50" max="32000" step="50">
@@ -691,6 +741,24 @@
         }).join('<br>') : '—';
     }
     IA_OPCOES.forEach(id => $(id).addEventListener('change', atualizarResumoIA));
+
+    // ── tipo de documento (estratégia de fatiamento) ──
+    const DICAS_TIPO = {
+        auto: 'Detecta pelo conteúdo; na dúvida, usa o fatiamento por seção.',
+        legislacao: 'Leis, INs, decretos, portarias: um trecho por artigo, com Título › Capítulo › Seção.',
+        oficio: 'Curto: 1 ou 2 trechos inteiros. Longo: por item numerado, com o assunto em cada trecho.',
+        material: 'Livros, apostilas, manuais: por capítulo e seção.',
+        slides: 'Um trecho por slide (slides muito curtos são juntados), com o título do slide.',
+        generico: 'Por seção quando houver; senão, por tamanho.',
+    };
+    function atualizarDicaTipo() {
+        const t = $('#j-tipo').value;
+        $('#tipo-dica').textContent = DICAS_TIPO[t];
+        $('#ajuda-oficio').hidden = t !== 'oficio';
+        if (t !== 'oficio') $('#ajuda-oficio').open = false;
+    }
+    $('#j-tipo').addEventListener('change', atualizarDicaTipo);
+    atualizarDicaTipo();
     // "Resumo" depende de "Enriquecer" (o backend liga sozinho; aqui só refletimos)
     $('#j-resumo').addEventListener('change', e => { if (e.target.checked) $('#j-enriquecer').checked = true; atualizarResumoIA(); });
     $('#j-enriquecer').addEventListener('change', e => { if (!e.target.checked) $('#j-resumo').checked = false; atualizarResumoIA(); });
@@ -851,6 +919,7 @@
         fd.append('embeddings', $('#j-indexar').checked);
         fd.append('indexar', $('#j-indexar').checked);
         fd.append('formulas', $('#o-formulas').checked);
+        fd.append('tipo_documento', $('#j-tipo').value);
         try {
             await api('/jobs', { method: 'POST', body: fd });
             showToast('Saída pronta. Processamento com IA iniciado em segundo plano.');
@@ -865,9 +934,14 @@
     function renderIA(j) {
         const ia = j.ia;
         const pulados = Object.entries(ia && ia.pulados || {});
-        if (!ia || (!ia.atual && !(ia.uso || []).length && !(ia.fallbacks || []).length && !pulados.length)) return '';
+        const fat = ia && ia.fatiamento && ia.fatiamento.tipo ? ia.fatiamento : null;
+        if (!ia || (!ia.atual && !(ia.uso || []).length && !(ia.fallbacks || []).length && !pulados.length && !fat)) return '';
         const nome = (p) => NOMES_PROV[p] || p;
         let h = '';
+        if (fat) {
+            h += `<div class="small muted" style="margin-bottom:0.4rem" title="${esc(fat.aviso || '')}">📑 Fatiamento:
+                <strong>${esc(fat.nome)}</strong> · ${esc(fat.como)} · ${fat.automatico ? 'detectado automaticamente' : 'escolhido'}${fat.aviso ? ' ⚠️' : ''}</div>`;
+        }
         if (j.estado === 'executando' && ia.atual) {
             const a = ia.atual;
             h += `<div class="ia-onde ${a.local ? 'local' : 'remoto'}">

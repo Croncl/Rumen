@@ -61,6 +61,8 @@ class Unidade:
     secao: tuple = ()
     tokens: int = 0
     inicio_secao: bool = False
+    rotulo: str = ""            # "Art. 5º", "Item 3", "Slide 4" (estratégias de app/fatiamento.py)
+    paginas: tuple = ()         # quando a unidade atravessa páginas (artigo longo)
 
 
 @dataclass
@@ -73,6 +75,7 @@ class Chunk:
     tipo: str = "texto"
     figuras: list = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+    rotulos: list = field(default_factory=list)   # rótulos das unidades, sem repetição
 
 
 # ══════════════════════════════════════════════════════════════
@@ -227,7 +230,7 @@ def _quebrar(u: Unidade, max_tokens: int) -> list:
         pedacos.append(atual)
     return [
         Unidade(texto=p, pagina=u.pagina, secao=u.secao, tokens=contar_tokens(p),
-                inicio_secao=u.inicio_secao and i == 0)
+                inicio_secao=u.inicio_secao and i == 0, rotulo=u.rotulo, paginas=u.paginas)
         for i, p in enumerate(pedacos)
     ]
 
@@ -251,6 +254,30 @@ def dividir(
     rotulo_pagina: se fornecido, insere um marcador (ex.: "[Página 3]") quando
     a página muda dentro de um bloco — útil para leitura humana/LLM, não para RAG.
     """
+    unidades = segmentar(paginas, headings, prosa=prosa)
+    return montar(unidades, max_tokens=max_tokens, overlap_tokens=overlap_tokens,
+                  min_tokens=min_tokens, rotulo_pagina=rotulo_pagina)
+
+
+def limite_unidade(max_tokens: int, rotulo_pagina: Optional[Callable[[int], str]] = None) -> int:
+    """Maior unidade que cabe num bloco (descontando separador e rótulo de página)."""
+    rot = contar_tokens(rotulo_pagina(99999)) + 1 if rotulo_pagina else 0
+    return max(20, max_tokens - _SEP - rot)
+
+
+def montar(
+    unidades: list,
+    max_tokens: int = 1000,
+    overlap_tokens: int = 100,
+    min_tokens: Optional[int] = None,
+    rotulo_pagina: Optional[Callable[[int], str]] = None,
+) -> list:
+    """
+    Junta unidades em Chunks: nunca passa de `max_tokens`, abre bloco novo em
+    `inicio_secao` (se o atual já tem `min_tokens`) e repete o fim do bloco
+    anterior quando corta no meio de uma seção (`overlap_tokens`).
+    Unidades maiores que o limite são quebradas por frase.
+    """
     if max_tokens < 50:
         raise ValueError("max_tokens deve ser >= 50")
     overlap_tokens = max(0, min(overlap_tokens, max_tokens // 2))
@@ -259,11 +286,8 @@ def dividir(
 
     # custo de cada junção "\n\n" e de um eventual rótulo de página
     _rotulo_tokens = contar_tokens(rotulo_pagina(99999)) + 1 if rotulo_pagina else 0
-    limite_unidade = max(20, max_tokens - _SEP - _rotulo_tokens)
-
-    unidades = []
-    for u in segmentar(paginas, headings, prosa=prosa):
-        unidades.extend(_quebrar(u, limite_unidade))
+    limite = limite_unidade(max_tokens, rotulo_pagina)
+    unidades = [p for u in unidades for p in _quebrar(u, limite)]
 
     chunks: list = []
     atual: list = []
@@ -282,12 +306,17 @@ def dividir(
         if not atual:
             return
         texto = _montar_texto(atual)
+        rotulos = []
+        for u in atual:
+            if u.rotulo and u.rotulo not in rotulos:
+                rotulos.append(u.rotulo)
         chunks.append(Chunk(
             indice=len(chunks) + 1,
             texto=texto,
-            paginas=sorted({u.pagina for u in atual}),
+            paginas=sorted({p for u in atual for p in (u.paginas or (u.pagina,))}),
             secao=list(atual[0].secao) if atual[0].secao else list(atual[-1].secao),
             tokens=contar_tokens(texto),
+            rotulos=rotulos,
         ))
 
     for u in unidades:
