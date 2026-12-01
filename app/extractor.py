@@ -40,6 +40,7 @@ import argparse
 import subprocess
 import tempfile
 import io
+from contextlib import contextmanager
 from pathlib import Path
 from io import BytesIO
 
@@ -134,6 +135,44 @@ def validar_resultado_texto(resultado: dict) -> tuple:
 # 1. DIAGNÓSTICO
 # ══════════════════════════════════════════════════════════════
 
+class ErroArquivo(ValueError):
+    """Arquivo que não dá para ler (PDF danificado demais, por exemplo)."""
+
+
+@contextmanager
+def abrir_pdfplumber(pdf_path: str):
+    """
+    pdfplumber.open com reparo: PDFs com xref/trailer danificado ("No /Root
+    object") que o pdfminer rejeita costumam ser reparados pelo PyMuPDF. Nesse
+    caso, abre uma cópia regravada pelo PyMuPDF (o original não é alterado).
+    """
+    import pdfplumber
+    try:
+        pdf = pdfplumber.open(pdf_path)
+        pdf.pages  # força a leitura da estrutura
+    except Exception:  # noqa: BLE001 — qualquer falha do pdfminer: tenta reparar
+        import fitz
+        fd, copia = tempfile.mkstemp(suffix=".pdf")
+        os.close(fd)
+        try:
+            with fitz.open(pdf_path) as doc:
+                if not len(doc):
+                    raise ErroArquivo("PDF danificado: nenhuma página legível.")
+                doc.save(copia, garbage=3, deflate=True)
+            pdf = pdfplumber.open(copia)
+            try:
+                yield pdf
+            finally:
+                pdf.close()
+        finally:
+            os.unlink(copia)
+        return
+    try:
+        yield pdf
+    finally:
+        pdf.close()
+
+
 def diagnosticar(pdf_path: str) -> dict:
     """Inspeciona o PDF e retorna relatório completo."""
     info = {
@@ -150,7 +189,13 @@ def diagnosticar(pdf_path: str) -> dict:
 
     try:
         import fitz
-        doc = fitz.open(pdf_path)
+        try:
+            doc = fitz.open(pdf_path)
+        except Exception as e:  # noqa: BLE001
+            raise ErroArquivo(f"Não foi possível abrir o PDF: {e}") from e
+        if not len(doc):
+            raise ErroArquivo("PDF danificado ou vazio: nenhuma página legível.")
+        info["reparado"] = bool(doc.is_repaired)
         info["paginas"] = len(doc)
         info["metadados"] = {k: v for k, v in doc.metadata.items() if v}
 
@@ -193,14 +238,15 @@ def diagnosticar(pdf_path: str) -> dict:
         print("⚠️  PyMuPDF não instalado: pip install pymupdf")
 
     try:
-        import pdfplumber
-        with pdfplumber.open(pdf_path) as pdf:
+        with abrir_pdfplumber(pdf_path) as pdf:
             for page in pdf.pages[:5]:
                 if page.extract_tables():
                     info["tem_tabelas"] = True
                     break
     except ImportError:
         pass
+    except Exception as e:  # noqa: BLE001 — sem detecção de tabelas, o resto segue
+        info["aviso_tabelas"] = f"Tabelas não verificadas: {e}"
 
     return info
 
@@ -474,7 +520,7 @@ def extrair_tabelas(pdf_path: str, paginas: list = None, ocr_fallback: bool = Fa
         return []
 
     tabelas = []
-    with pdfplumber.open(pdf_path) as pdf:
+    with abrir_pdfplumber(pdf_path) as pdf:
         nums = paginas if paginas else range(len(pdf.pages))
         for i in nums:
             if i >= len(pdf.pages):

@@ -79,6 +79,12 @@ if _origens:
 
 config.carregar_env()   # chaves de API do .env local
 
+
+@app.exception_handler(ext.ErroArquivo)
+async def _arquivo_ilegivel(request, exc: ext.ErroArquivo):
+    """Arquivo danificado: mensagem clara (422) em vez de erro 500."""
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/", tags=["UI"], response_class=HTMLResponse)

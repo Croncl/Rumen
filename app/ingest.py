@@ -350,6 +350,10 @@ def _ingerir_pdf(caminho, paginas, metodo, figuras, tabelas, tabelas_ocr,
                  ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais=False,
                  formulas=None):
     diag = ext.diagnosticar(caminho)
+    if diag.get("reparado"):
+        avisos.append("PDF com estrutura danificada; reparado automaticamente na leitura.")
+    if diag.get("aviso_tabelas"):
+        avisos.append(diag["aviso_tabelas"])
     metodo_real = diag["metodo_recomendado"] if metodo == "auto" else metodo
 
     if metodo_real == "texto":
