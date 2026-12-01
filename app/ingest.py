@@ -219,25 +219,47 @@ def _hash_perceptual(png: bytes) -> int:
     """Average-hash 16×16: imagens quase iguais têm poucos bits diferentes."""
     from PIL import Image
     with Image.open(io.BytesIO(png)) as im:
-        px = list(im.convert("L").resize((16, 16)).getdata())
+        px = list(im.convert("L").resize((16, 16)).tobytes())
     media = sum(px) / len(px)
     return sum(1 << i for i, v in enumerate(px) if v > media)
 
 
+def _marcar_duplicatas(figs: list, limiar: int = 10) -> int:
+    """Marca com `duplicata_de` as figuras quase iguais a uma anterior (raster ou
+    vetorial, em qualquer página), para que só a original seja descrita pelo LLM.
+    Devolve quantas foram marcadas."""
+    vistos, marcadas = [], 0
+    for f in figs:
+        if not f.get("base64"):
+            continue
+        try:
+            h = _hash_perceptual(base64.b64decode(f["base64"]))
+        except Exception:
+            continue  # formato que o Pillow não abre: trata como única
+        orig = next((fid for fh, fid in vistos if bin(h ^ fh).count("1") <= limiar), None)
+        if orig:
+            f["duplicata_de"] = orig
+            marcadas += 1
+        else:
+            f.pop("duplicata_de", None)
+            vistos.append((h, f["id"]))
+    return marcadas
+
+
 def _figuras_vetoriais(pdf_path: str, paginas: Optional[list], figs_raster: list,
-                       dpi: int = 150, min_desenhos: int = 8, limiar_dup: int = 10) -> list:
+                       dpi: int = 150, min_desenhos: int = 8) -> list:
     """
     Captura figuras desenhadas em vetor (diagramas, gráficos, grids, tabelas com
     linhas), que não são imagens embutidas: agrupa os desenhos da página e
-    rasteriza a região. Quase-duplicatas (ex.: o mesmo diagrama repetido com
-    outro destaque) são marcadas com `duplicata_de`.
+    rasteriza a região. Quase-duplicatas são marcadas depois, junto com as
+    figuras raster, por `_marcar_duplicatas`.
     """
     import fitz
     por_pagina: dict = {}
     for f in figs_raster:
         por_pagina[f["pagina"]] = max(por_pagina.get(f["pagina"], 0), f["indice"])
 
-    figuras, hashes = [], []
+    figuras = []
     with fitz.open(pdf_path) as doc:
         indices = paginas if paginas else range(len(doc))
         for i in indices:
@@ -259,8 +281,6 @@ def _figuras_vetoriais(pdf_path: str, paginas: Optional[list], figs_raster: list
                     continue  # já capturada como imagem embutida
                 clip = (r + (-8, -8, 8, 8)) & page.rect
                 png = page.get_pixmap(clip=clip, dpi=dpi).tobytes("png")
-                h = _hash_perceptual(png)
-                dup = next((fid for fh, fid in hashes if bin(h ^ fh).count("1") <= limiar_dup), None)
                 por_pagina[i + 1] = por_pagina.get(i + 1, 0) + 1
                 fig = {
                     "pagina": i + 1, "indice": por_pagina[i + 1],
@@ -270,11 +290,6 @@ def _figuras_vetoriais(pdf_path: str, paginas: Optional[list], figs_raster: list
                     "ocr_texto": "", "origem": "vetorial",
                     "bbox": [round(v, 1) for v in clip],
                 }
-                fid = f"fig-p{fig['pagina']}-{fig['indice']}"
-                if dup:
-                    fig["duplicata_de"] = dup
-                else:
-                    hashes.append((h, fid))
                 figuras.append(fig)
     return figuras
 
@@ -304,8 +319,7 @@ def _ingerir_pdf(caminho, paginas, metodo, figuras, tabelas, tabelas_ocr,
     if figuras and figuras_vetoriais:
         vet = _figuras_vetoriais(caminho, paginas, figs)
         if vet:
-            dups = sum(1 for f in vet if f.get("duplicata_de"))
-            avisos.append(f"{len(vet)} figura(s) vetorial(is) capturada(s) ({dups} quase-duplicata(s)).")
+            avisos.append(f"{len(vet)} figura(s) vetorial(is) capturada(s).")
         figs = sorted(figs + vet, key=lambda f: (f["pagina"], f["indice"]))
     tabs = []
     if tabelas and (diag.get("tem_tabelas") or tabelas_ocr):
@@ -385,6 +399,9 @@ def ingerir(
 
     for f in figs:
         f["id"] = f"fig-p{f['pagina']}-{f['indice']}"
+    dups = _marcar_duplicatas(figs)
+    if dups:
+        avisos.append(f"{dups} figura(s) quase-duplicada(s); serão descritas uma vez só.")
     for t in tabs:
         t["id"] = f"tab-p{t['pagina']}-{t['indice']}"
 

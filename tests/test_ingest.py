@@ -68,3 +68,30 @@ def test_tabela_markdown():
     md = ingest._tabela_markdown([["a", "b"], ["1", None], ["x|y"]])
     assert md.splitlines()[0] == "| a | b |"
     assert "x\\|y" in md
+
+
+def test_marcar_duplicatas_entre_raster_e_vetorial():
+    import base64, io
+    from PIL import Image, ImageDraw
+    from app.ingest import _marcar_duplicatas
+
+    def png(desenho, deslocamento=0):
+        im = Image.new("L", (200, 120), 255)
+        d = ImageDraw.Draw(im)
+        if desenho == "barras":
+            for i in range(5):
+                d.rectangle([20 + i * 35, 100 - i * 18 + deslocamento, 40 + i * 35, 110], fill=0)
+        else:
+            d.ellipse([50, 10, 150, 110], fill=0)
+        buf = io.BytesIO(); im.save(buf, "PNG")
+        return base64.b64encode(buf.getvalue()).decode()
+
+    figs = [
+        {"id": "fig-p1-1", "base64": png("barras"), "origem": "raster"},
+        {"id": "fig-p1-2", "base64": png("barras", 1), "origem": "vetorial"},  # quase igual
+        {"id": "fig-p2-1", "base64": png("circulo")},
+        {"id": "fig-p3-1", "base64": ""},  # sem imagem: ignorada
+    ]
+    assert _marcar_duplicatas(figs) == 1
+    assert figs[1]["duplicata_de"] == "fig-p1-1"
+    assert "duplicata_de" not in figs[0] and "duplicata_de" not in figs[2]

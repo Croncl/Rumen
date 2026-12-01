@@ -2,122 +2,161 @@
 
 > *rumen* (latim) — o primeiro estômago dos ruminantes, onde o alimento é digerido em etapas.
 
-Rumen engole documentos e os digere em etapas: extrai e estrutura conteúdo de **PDFs**, **Jupyter Notebooks (.ipynb)** e imagens, gerando saídas prontas para consumo por LLMs (Claude, GPT, etc.) ou visualização em HTML dark-theme. Também expõe uma **API REST** via FastAPI.
+Rumen engole documentos e os digere em etapas: extrai e estrutura o conteúdo de **PDFs**, **Jupyter Notebooks (`.ipynb`)** e imagens sem depender de nenhuma nuvem. Gera saídas prontas para LLMs (Claude, GPT etc.), HTML dark-theme e chunks para RAG. Com um Ollama local, descreve figuras, resume, gera embeddings e responde perguntas com citações. Tudo é exposto por CLI e por uma **API REST** (FastAPI).
 
 ---
 
 ## ✅ Capacidades
 
-- Extração de texto (PyMuPDF / pdftotext)
-- Extração de figuras (base64 → embed / salvar em disco)
-- Extração de tabelas (pdfplumber)
-- OCR em imagens (pytesseract — opcional)
-- Extração de headings por tamanho de fonte
-- Geração de HTML dark-theme auto-contido
-- Geração de blocos JSON prontos para LLMs
-- API HTTP com endpoints para diagnósticos, extração e download de figuras
+### PDF
+| Recurso | Detalhe |
+|---|---|
+| Texto | PyMuPDF (rápido) ou pdftotext (layout fiel); OCR para scans |
+| Figuras | Imagens embutidas e figuras vetoriais (diagramas, gráficos), em base64 ou disco |
+| Legendas | Heurística por padrão textual (Fig., Tabela, Fonte:) |
+| Tabelas | pdfplumber (dados brutos + HTML), com fallback por OCR |
+| Headings | Sumário (bookmarks) do PDF ou tamanho de fonte relativo ao corpo |
+| Metadados | Título, autor, criador, datas |
+| Diagnóstico | Indica o melhor método de extração e o `formato_recomendado` |
+
+### Jupyter Notebook (`.ipynb`)
+| Recurso | Detalhe |
+|---|---|
+| Células Markdown | Texto completo; headings vêm dos `#` |
+| Células de código | `source` limpo, sem `execution_count` ou IDs |
+| Outputs | `stream` e `text/plain` (truncados em 1000 chars); `image/png` inline |
+
+### Saídas
+- **TXT / JSON / blocos** por tokens para envio gradual a um LLM (com imagens base64 no modo `blocos`).
+- **HTML dark-theme** autocontido, com sidebar, figuras, tabelas e código.
+- **Documento `rumen.documento/v1`** com chunks por seção para RAG ([detalhes](#-ingestão-para-rag--outras-aplicações)).
+- **Imagens avulsas** (`.jpg`, `.png`, `.webp`) pela API.
 
 ---
 
 ## ⚙️ Instalação
 
-### 1. Configurar ambiente (Windows — recomendado)
-
-```powershell
-.\scripts\setup.ps1
-```
-
-Isso cria um `venv` local e instala todas as dependências listadas em `requirements.txt`.
-
-### 2. Instalação manual
-
 ```bash
+python -m venv venv && source venv/bin/activate   # Windows: .\scripts\setup.ps1
 pip install -r requirements.txt
 ```
 
-Dependências externas (opcionais, para OCR/rasterização):
+Dependências de sistema, necessárias só para OCR e `--metodo visual` (PDFs escaneados):
 
-- Linux: `sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por`
-- macOS: `brew install poppler tesseract`
-- Windows: instalar Tesseract (ex.: UB-Mannheim) e adicionar ao `PATH`
+| Sistema | Comando |
+|---|---|
+| Linux | `sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por` |
+| macOS | `brew install poppler tesseract` |
+| Windows | [Tesseract (UB-Mannheim)](https://github.com/UB-Mannheim/tesseract/wiki) + adicionar ao `PATH` |
+
+Para as etapas com LLM, instale o [Ollama](https://ollama.com) e baixe os modelos da [tabela de enriquecimento](#-enriquecimento-com-llms-locais-ollama).
 
 ---
 
-## 🚀 Uso
-
-### CLI
+## 🚀 Uso — CLI
 
 ```bash
-python -m app.extractor <arquivo> [opções]
+python -m app.extractor <arquivo> [opções]     # Windows com venv: .\scripts\run.ps1 <arquivo> [opções]
 ```
 
-Exemplos comuns:
-
 ```bash
-python -m app.extractor livro.pdf                # extrai como TXT (padrão)
-python -m app.extractor livro.pdf --modo json     # gera JSON mapeando página→conteúdo
-python -m app.extractor livro.pdf --modo blocos --tokens 3000
-python -m app.extractor livro.pdf --paginas 1-50 --modo blocos
-python -m app.extractor livro.pdf --tabelas           # extrai tabelas somente para JSON
-python -m app.extractor livro.pdf --tabelas --tabelas-ocr  # tenta OCR para tabelas não detectadas
-python -m app.extractor notebook.ipynb --html     # gera HTML dark-theme para notebook
+python -m app.extractor livro.pdf --diagnostico                 # relatório, sem extrair
+python -m app.extractor livro.pdf                               # texto → livro.txt
+python -m app.extractor livro.pdf --modo json
+python -m app.extractor livro.pdf --modo blocos --tokens 3000   # blocos de ~3000 tokens
+python -m app.extractor livro.pdf --paginas 1,5,10-20 --modo blocos
 python -m app.extractor livro.pdf --html --ocr-figuras
-python -m app.extractor livro.pdf --diagnostico
+python -m app.extractor livro.pdf --headings
+python -m app.extractor livro.pdf --figuras                     # livro_figuras/ + _metadados.json
+python -m app.extractor livro.pdf --tabelas --tabelas-ocr
+python -m app.extractor scan.pdf --metodo ocr
+python -m app.extractor notebook.ipynb --modo blocos --tokens 2000 -o blocos_nb.json
+python -m app.extractor livro.pdf --modo jsonl --completo --indexar   # RAG com LLM local
 ```
 
-No Windows com `venv`, use o wrapper:
+### Opções
 
-```powershell
-.\scripts\run.ps1 <arquivo> [opções]
-```
+| Argumento | Padrão | Descrição |
+|---|---|---|
+| `--output`, `-o` | auto | Arquivo de saída |
+| `--modo` | `txt` | `txt` \| `json` \| `blocos` \| `jsonl` (documento + chunks para RAG) |
+| `--paginas`, `-p` | todas | Ex.: `1-30`, `1,5,10-20` |
+| `--metodo` | `auto` | `auto` \| `texto` \| `visual` \| `ocr` (PDF) |
+| `--tokens` | 3000 (`blocos`) / 800 (`jsonl`) | Tokens máximos por bloco |
+| `--overlap` | 0 (`blocos`) / 100 (`jsonl`) | Tokens repetidos entre blocos da mesma seção |
+| `--dpi` | 300 | Resolução para rasterização/OCR |
+| `--tamanho-min-img` | 5 | Tamanho mínimo de imagem, em KB |
+| `--html` | — | HTML dark-theme com figuras e tabelas inline |
+| `--figuras` | — | Salva figuras em disco |
+| `--tabelas` / `--tabelas-ocr` | — | Tabelas em JSON / com fallback por OCR |
+| `--headings` | — | Lista títulos detectados |
+| `--ocr-figuras` | — | OCR nas figuras extraídas |
+| `--diagnostico` | — | Exibe o relatório e encerra |
+| `--descrever-imagens`, `--enriquecer`, `--resumo`, `--embeddings`, `--completo`, `--indexar`, `--idioma` | — | Etapas com LLM (só com `--modo jsonl`) — ver abaixo |
 
----
+### Métodos de extração (PDF)
 
-## 📦 Opções principais (CLI)
+| Método | Quando usar |
+|---|---|
+| `auto` | Decide com base no diagnóstico |
+| `texto` | PDFs digitais (mais rápido e preciso) |
+| `visual` | Encoding corrompido: gera imagens das páginas (`<nome>_imagens/`) |
+| `ocr` | Scans de papel |
 
-- `--output`, `-o` : arquivo de saída
-- `--modo` : `txt` | `json` | `blocos` (padrão: `txt`)
-- `--paginas`, `-p` : seleção de páginas (ex.: `1-10`, `1,5,10-20`)
-- `--metodo` : `auto` | `texto` | `visual` | `ocr` (padrão: `auto`)
-- `--tokens` : tokens por bloco (modo `blocos`, padrão: 3000)
-- `--dpi` : resolução para rasterização (visual)
-- `--html` : gera HTML dark-theme auto-contido
-- `--figuras` : salva figuras em disco
-- `--tabelas` : extrai tabelas para JSON
-- `--tabelas-ocr` : tenta extrair tabelas via OCR quando a extração padrão falhar
-- `--headings` : lista headings detectados
-- `--ocr-figuras` : aplica OCR nas figuras extraídas
-- `--diagnostico` : apenas exibe diagnóstico
+Na saída `txt`, as tabelas vêm entre `[INÍCIO CSV - TABELA ...]` e `[FIM CSV - TABELA ...]`, prontas para colar num `.csv`.
 
 ---
 
 ## 🐳 API Web (FastAPI)
 
-O projeto inclui uma API HTTP com documentação automática (Swagger).
-
-### Subir localmente (desenvolvimento)
-
 ```bash
-# Instalar dependências (se ainda não fez)
-pip install -r requirements.txt
-
-# Rodar com hot-reload
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+uvicorn app.main:app --reload                    # http://localhost:8000  (outra porta: --port 8001)
 ```
 
-A interface Web está disponível em `http://localhost:8000/`.
+Interface web em `/`, documentação interativa (Swagger) em `/docs`.
 
-### Endpoints principais
+| Método | Rota | Descrição |
+|---|---|---|
+| `GET` | `/health` | Status da API |
+| `POST` | `/diagnostico` | Relatório do arquivo |
+| `POST` | `/extract` | Texto (`txt` / `json` / `blocos`) |
+| `POST` | `/html` | HTML dark-theme |
+| `POST` | `/headings` | Headings |
+| `POST` | `/figuras` | Figuras em ZIP ou JSON |
+| `POST` | `/tabelas` | Tabelas (PDF; `tabelas_ocr=true` para OCR) |
+| `POST` | `/ingest` | Documento + chunks para RAG (JSON ou JSONL) |
+| `POST` | `/jobs` · `GET /jobs/{id}` · `GET /jobs/{id}/resultado` | Ingestão com LLM em segundo plano |
+| `GET` | `/llm/status` | Ollama e modelos instalados |
+| `POST` | `/buscar` · `/perguntar` | Busca híbrida e perguntas com citações |
+| `GET`/`DELETE` | `/indice/documentos[/{doc_id}]` | Documentos indexados |
 
-- `GET /` — frontend web
-- `GET /health` — status da API
-- `POST /diagnostico` — diagnóstico do arquivo
-- `POST /extract` — extrai texto (`txt`/`json`/`blocos`)
-- `POST /html` — gera HTML dark-theme completo
-- `POST /headings` — lista headings
-- `POST /figuras` — baixa figuras (ZIP ou JSON)
-- `POST /tabelas` — extrai tabelas (PDF only)
-- `POST /tabelas` aceita `tabelas_ocr=true` para tentar OCR em tabelas não detectadas
+```bash
+curl -F "arquivo=@livro.pdf" http://localhost:8000/diagnostico
+curl -F "arquivo=@livro.pdf" -F "modo=blocos" -F "tokens=3000" -F "paginas=1-20" http://localhost:8000/extract
+curl -F "arquivo=@livro.pdf" -F "paginas=1-20" -F "metodo=texto" -F "ocr_figuras=true" http://localhost:8000/html -o livro.html
+curl -F "arquivo=@imagem.png" -F "metodo=ocr" http://localhost:8000/html -o imagem.html
+curl -F "arquivo=@livro.pdf" -F "formato=zip" http://localhost:8000/figuras -o figuras.zip
+```
+
+Em Python:
+
+```python
+import requests
+
+with open("livro.pdf", "rb") as f:
+    r = requests.post("http://localhost:8000/extract", files={"arquivo": f},
+                      data={"modo": "blocos", "tokens": 3000})
+for bloco in r.json()["blocos"]:
+    print(f"Bloco {bloco['bloco']} — {len(bloco['conteudo'])} chars")
+```
+
+### Docker
+
+```bash
+docker compose up --build      # primeira vez; depois, docker compose up
+```
+
+O container acessa o Ollama do host via `host.docker.internal`. No Linux, o Ollama precisa escutar fora do localhost (`OLLAMA_HOST=0.0.0.0` no serviço do Ollama).
 
 ---
 
@@ -170,7 +209,7 @@ Etapas opcionais sobre a ingestão. O texto original dos chunks **nunca é reesc
 
 | Etapa | O que faz | Modelo padrão |
 |---|---|---|
-| `descrever_figuras` | Captura imagens embutidas **e figuras vetoriais** (diagramas, gráficos, grids) e as descreve usando o texto da página como contexto. Cada descrição vira um chunk `tipo: "figura"`. | `gemma4:12b` |
+| `descrever_figuras` (CLI: `--descrever-imagens`) | Captura imagens embutidas **e figuras vetoriais** (diagramas, gráficos, grids) e as descreve usando o texto da página como contexto. Cada descrição vira um chunk `tipo: "figura"`. | `gemma4:12b` |
 | `enriquecer` | Por chunk: `resumo`, `palavras_chave`, `perguntas` que ele responde e `qualidade` (`boa` / `ruidosa` / `sem_conteudo`). | `qwen3.5:4b` |
 | `resumo` | Resumo hierárquico seções → capítulos → documento (map-reduce sobre os resumos dos chunks). | `qwen3.5:9b-mtp-q8_0` |
 | `embeddings` | Vetor de `contexto + resumo + texto` de cada chunk. | `bge-m3:latest` |
@@ -191,7 +230,6 @@ curl http://localhost:8000/llm/status                   # Ollama e modelos insta
 - Todas as respostas passam por **cache em SQLite**, com chave por modelo, versão do prompt e entrada. Reprocessar o mesmo arquivo é quase instantâneo.
 - O processamento para após 3 falhas seguidas (Ollama fora do ar, por exemplo) e verifica os modelos **antes** de começar.
 - Os modelos são configuráveis por variável de ambiente: `OLLAMA_URL`, `RUMEN_MODELO_TEXTO`, `RUMEN_MODELO_RESUMO`, `RUMEN_MODELO_VISAO`, `RUMEN_MODELO_EMBED`, `RUMEN_CACHE`, `RUMEN_DATA_DIR`.
-- **Docker:** o container acessa o Ollama do host via `host.docker.internal`. No Linux, o Ollama precisa escutar fora do localhost (`OLLAMA_HOST=0.0.0.0` no serviço do Ollama).
 
 ## 🔎 RAG: busca e perguntas com citações
 
@@ -227,530 +265,36 @@ curl localhost:8000/indice/documentos/<doc_id>   # metadados + resumo hierárqui
 
 `/perguntar` responde **apenas** com base nos trechos encontrados, citando `[n]` e devolvendo as fontes (documento, seção e páginas). Quando os trechos não bastam, avisa (`"suficiente": false`). O modelo padrão é o `qwen3.5:9b-mtp-q8_0` (`RUMEN_MODELO_RESPOSTA`), e cada resposta leva cerca de 30–40 s em CPU. O índice fica em `RUMEN_INDICE` (padrão: `RUMEN_DATA_DIR/indice.sqlite`).
 
-### Testes
+
+---
+
+## 🧪 Testes
 
 ```bash
 pip install pytest httpx
 python -m pytest tests
 ```
 
----
-
-## 🔧 Exemplos com `curl` (API)
-
-Diagnóstico:
-
-```bash
-curl -F "arquivo=@livro.pdf" http://localhost:8000/diagnostico
-```
-
-Blocos para LLM (Claude/GPT):
-
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "modo=blocos" \
-     -F "tokens=3000" \
-     http://localhost:8000/extract
-```
-
-Gerar HTML (salvar como arquivo):
-
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "paginas=1-20" \
-     -F "metodo=texto" \
-     -F "tamanho_min_img=5" \
-     -F "ocr_figuras=false" \
-     http://localhost:8000/html -o livro.html
-```
-
-Notas sobre `/html`:
-
-- `paginas` aceita seleção como `1-20` ou `1,3,5-10`.
-- `metodo` pode ser `auto`, `texto` ou `ocr`.
-- `tamanho_min_img` é o tamanho mínimo (KB) para incluir imagens.
-- `ocr_figuras` aplica OCR às imagens extraídas e inclui o texto no HTML.
-- `tabelas_ocr` tenta extrair tabelas via OCR quando o PDF contém tabelas em imagem.
-
-Baixar figuras como ZIP:
-
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "formato=zip" \
-     http://localhost:8000/figuras -o figuras.zip
-```
-
-Notebook (blocos):
-
-```bash
-curl -F "arquivo=@notebook.ipynb" \
-     -F "modo=blocos" \
-     -F "tokens=2000" \
-     http://localhost:8000/extract
-```
+Os testes usam um Ollama falso; não precisam de modelos instalados.
 
 ---
 
 ## 📂 Estrutura do projeto
 
 ```
-.
-├── app/                      # Pacote Python principal
-│   ├── __init__.py
-│   ├── extractor.py          # Lógica de extração (PDF + .ipynb)
-│   └── main.py               # FastAPI — API Web
-│
-├── materiais/                # PDFs, notebooks e arquivos de estudo
-│   ├── *.pdf
-│   ├── *.ipynb
-│   └── *.txt
-│
-├── scripts/                  # Utilitários Windows
-│   ├── setup.ps1             # Cria venv e instala dependências
-│   └── run.ps1               # Inicia a API (suporta -Reload e -Port)
-│
-├── venv/                     # Ambiente virtual Python (não versionado)
-├── Dockerfile
-├── docker-compose.yml
-├── requirements.txt
-├── .gitignore
-└── README.md
+app/
+├── extractor.py    # extração (PDF, .ipynb, imagens) + CLI
+├── ingest.py       # documento rumen.documento/v1, figuras vetoriais, deduplicação
+├── chunking.py     # chunks por seção com limite de tokens e overlap
+├── limpeza.py      # cabeçalhos/rodapés, hifenização, caracteres
+├── enriquecer.py   # descrição de figuras, resumos, embeddings (Ollama)
+├── llm.py          # cliente Ollama + cache SQLite
+├── jobs.py         # processamento em segundo plano
+├── indice.py       # índice SQLite (sqlite-vec + FTS5)
+├── rag.py          # busca híbrida e perguntas com citações + CLI
+├── main.py         # API FastAPI
+└── static/         # frontend web
+scripts/            # setup.ps1 e run.ps1 (Windows)
+tests/
+Dockerfile, docker-compose.yml, requirements.txt
 ```
-
----
-
-## 📝 Notas rápidas
-
-- A CLI principal é `python -m app.extractor`.
-- A saída `txt` agora insere tabelas com blocos CSV marcados em:
-  - `[INÍCIO CSV - TABELA ...]` / `[FIM CSV - TABELA ...]`
-  - permitindo copiar o bloco direto para um arquivo `.csv`.
-- A saída `json` inclui `tabelas` com dados, `html`, `fonte`, `bbox`, `top` e `page_height`.
-- A API é implementada em `app/main.py` e consome a lógica de `app/extractor.py`.
-
----
-
-## CHANGELOG
-
-As mudanças recentes estão registradas em `CHANGELOG.md`.
-# 🐄 Rumen
-
-> *rumen* (latim) — o primeiro estômago dos ruminantes, onde o alimento é digerido em etapas.
-
-Rumen engole documentos e os digere em etapas. Extrai e estrutura o conteúdo de arquivos **PDF** e **Jupyter Notebooks (`.ipynb`)** sem depender de nenhuma nuvem, gerando saídas prontas para consumo por LLMs (Claude, GPT, etc.) ou visualização em HTML dark-theme. Serve também como **API REST** via FastAPI.
-
----
-
-## ✅ Capacidades
-
-### PDF
-| Recurso | Detalhe |
-|---|---|
-| Extração de texto | PyMuPDF (rápido) ou pdftotext (layout fiel) |
-| Extração de figuras | Imagens embutidas salvas com base64 / disco |
-| Detecção de legendas | Heurística por padrão textual (Fig., Tabela, Fonte:) |
-| OCR em imagens | pytesseract — por, eng |
-| Headings | Detecção por tamanho de fonte relativo ao corpo |
-| Tabelas | pdfplumber — dados brutos + HTML estilizado |
-| Metadados | Título, autor, criador, datas |
-| HTML dark-theme | Sidebar navegável, figuras inline, tabelas, código |
-| Blocos JSON | Chunking por tokens para envio gradual ao Claude, agora com imagens Base64 integradas. |
-| Diagnóstico | Relatório completo do PDF, indicando o melhor método de extração e `formato_recomendado`. |
-
-### Web / Multimodal
-| Recurso | Detalhe |
-|---|---|
-| **Frontend Web** | Interface gráfica elegante (Dark Theme, Glassmorphism, Drag & Drop) acessível em `http://localhost:8000/` |
-| **Multimodalidade** | O modo `blocos` embute as imagens detectadas diretamente em Base64 dentro do JSON. |
-| **Imagens Avulsas** | Suporte para upload direto de imagens (`.jpg`, `.png`, `.webp`) para conversão pronta para IA. |
-
-### Jupyter Notebook (`.ipynb`)
-| Recurso | Detalhe |
-|---|---|
-| Células Markdown | Texto completo extraído |
-| Células de Código | `source` limpo, sem `execution_count` ou IDs |
-| Outputs de texto | `stream` e `text/plain` (truncados em 1000 chars) |
-| Outputs de imagem | `image/png` embutido inline no HTML |
-| Headings | Extraídos dos `#` do Markdown |
-| HTML dark-theme | Blocos `<pre><code>` para código, figuras inline |
-| Blocos JSON | Mesmo sistema de chunking do PDF |
-
----
-
-## ⚙️ Instalação
-
-### 1. Configurar ambiente (Windows — recomendado)
-
-```powershell
-.\scripts\setup.ps1
-```
-
-Isso cria um `venv` local e instala todas as dependências automaticamente.
-
-### 2. Instalação manual
-
-```bash
-pip install pymupdf pdfplumber pillow pytesseract
-```
-
-#### Dependências opcionais (OCR e rasterização)
-
-| Sistema | Comando |
-|---|---|
-| **Linux** | `sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por` |
-| **macOS** | `brew install poppler tesseract` |
-| **Windows** | [Instalar Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) + adicionar ao PATH |
-
-> **OCR e `--metodo visual`** só são necessários para PDFs que são scans (imagens). Para PDFs com texto digital, as dependências do `pip` são suficientes.
-
----
-
-## 🚀 Uso
-
-### Sintaxe geral
-
-```bash
-python -m app.extractor <arquivo> [opções]
-```
-
-`<arquivo>` pode ser um `.pdf`, um `.ipynb` ou uma Imagem (`.jpg`, `.png`, etc. se usando a Web/API).
-
-No Windows com `venv`, use o wrapper:
-
-```powershell
-.\scripts\run.ps1 <arquivo> [opções]
-```
-
----
-
-## 📖 Exemplos de uso
-
-### PDFs
-
-#### Extração básica (texto → .txt)
-```bash
-python -m app.extractor livro.pdf
-```
-
-#### Extração JSON estruturado
-```bash
-python -m app.extractor livro.pdf --modo json
-```
-
-#### Blocos para envio gradual ao Claude
-```bash
-python -m app.extractor livro.pdf --modo blocos --tokens 3000
-```
-> Gera um `.json` com array de blocos, cada um com no máximo ~3000 tokens (≈12 000 chars). Ideal para colar um bloco por vez no Claude.
-
-#### Apenas as páginas 1 a 50
-```bash
-python -m app.extractor livro.pdf --paginas 1-50 --modo blocos --tokens 4000
-```
-
-#### Páginas específicas não contíguas
-```bash
-python -m app.extractor livro.pdf --paginas 1,5,10-20
-```
-
-#### Gerar HTML dark-theme completo (figuras + tabelas inline)
-```bash
-python -m app.extractor livro.pdf --html
-```
-
-#### HTML com OCR nas figuras
-```bash
-python -m app.extractor livro.pdf --html --ocr-figuras
-```
-
-#### Diagnóstico do PDF (sem extrair)
-```bash
-python -m app.extractor livro.pdf --diagnostico
-```
-
-#### Listar headings detectados
-```bash
-python -m app.extractor livro.pdf --headings
-```
-
-#### Extrair figuras para disco
-```bash
-python -m app.extractor livro.pdf --figuras
-```
-> Salva as imagens em `<nome>_figuras/` + `_metadados.json`.
-
-#### Extrair tabelas para JSON
-```bash
-python -m app.extractor livro.pdf --tabelas
-```
-
-#### PDF que é scan (usar OCR de páginas inteiras)
-```bash
-python -m app.extractor scan.pdf --metodo ocr
-```
-
-#### Definir arquivo de saída customizado
-```bash
-python -m app.extractor livro.pdf --modo blocos -o minha_saida.json
-```
-
----
-
-### Jupyter Notebooks (`.ipynb`)
-
-#### Extração básica (células → .txt)
-```bash
-python -m app.extractor notebook.ipynb
-```
-
-#### Blocos para o Claude
-```bash
-python -m app.extractor notebook.ipynb --modo blocos --tokens 2000
-```
-
-#### HTML dark-theme com código e gráficos inline
-```bash
-python -m app.extractor notebook.ipynb --html
-```
-
-#### Diagnóstico do notebook
-```bash
-python -m app.extractor notebook.ipynb --diagnostico
-```
-
-#### Listar headings das células Markdown
-```bash
-python -m app.extractor notebook.ipynb --headings
-```
-
-#### Extrair figuras (outputs de imagem) para disco
-```bash
-python -m app.extractor notebook.ipynb --figuras
-```
-
----
-
-## 🔧 Referência completa de opções
-
-| Argumento | Tipo | Padrão | Descrição |
-|---|---|---|---|
-| `arquivo` | positional | — | Caminho para o `.pdf` ou `.ipynb` |
-| `--output`, `-o` | string | auto | Caminho do arquivo de saída |
-| `--modo` | `txt` \| `json` \| `blocos` | `txt` | Formato de saída de texto |
-| `--paginas`, `-p` | string | todas | Páginas/células a processar. Ex: `1-30`, `1,5,10-20` |
-| `--metodo` | `auto` \| `texto` \| `visual` \| `ocr` | `auto` | Método de extração de texto (PDF apenas) |
-| `--tokens` | int | `3000` | Tamanho máximo de cada bloco (modo `blocos`) |
-| `--dpi` | int | `150` | Resolução para rasterização (modo `visual`) |
-| `--tamanho-min-img` | int | `5` | Tamanho mínimo de imagem a extrair, em KB |
-| `--html` | flag | — | Gera HTML dark-theme completo |
-| `--figuras` | flag | — | Extrai figuras para disco (sem extrair texto) |
-| `--tabelas` | flag | — | Extrai tabelas para JSON (PDF apenas) |
-| `--headings` | flag | — | Lista títulos detectados (sem extrair texto) |
-| `--ocr-figuras` | flag | — | Aplica OCR nas figuras extraídas |
-| `--diagnostico` | flag | — | Exibe relatório e encerra (sem extrair) |
-
----
-
-## 📂 Arquivos de saída
-
-| Operação | Arquivo gerado |
-|---|---|
-| `--modo txt` | `<nome>.txt` |
-| `--modo json` | `<nome>.json` |
-| `--modo blocos` | `<nome>.json` (array de blocos) |
-| `--html` | `<nome>.html` |
-| `--figuras` | `<nome>_figuras/` (imagens + `_metadados.json`) |
-| `--tabelas` | `<nome>_tabelas.json` |
-| `--metodo visual` | `<nome>_imagens/` (JPEGs das páginas) |
-
----
-
-## 🧩 Métodos de extração de texto (PDF)
-
-| Método | Quando usar |
-|---|---|
-| `auto` *(padrão)* | O script decide com base no diagnóstico |
-| `texto` | PDFs digitais normais (mais rápido e preciso) |
-| `visual` | PDFs com encoding corrompido — gera imagens para análise manual ou envio visual ao Claude |
-| `ocr` | PDFs que são scans de papel — pytesseract lê as páginas rasterizadas |
-
----
-
-## 💡 Fluxo recomendado para estudo com Claude
-
-```bash
-# 1. Diagnosticar o arquivo
-python -m app.extractor livro.pdf --diagnostico
-
-# 2. Gerar blocos de ~3000 tokens
-python -m app.extractor livro.pdf --modo blocos --tokens 3000 -o blocos.json
-
-# 3. No Claude: colar um bloco por vez e pedir resumo/análise
-```
-
-Para notebooks:
-```bash
-python -m app.extractor HandsOn-Q-Learning.ipynb --modo blocos --tokens 2000 -o blocos_nb.json
-```
-
----
-
-## 🗂️ Estrutura do projeto
-
-```
-.
-├── app/                      # Pacote Python principal
-│   ├── __init__.py
-│   ├── extractor.py          # Lógica de extração (PDF + .ipynb)
-│   └── main.py               # FastAPI — API Web
-│
-├── materiais/                # PDFs, notebooks e arquivos de estudo
-│   ├── *.pdf
-│   ├── *.ipynb
-│   └── *.txt
-│
-├── scripts/                  # Utilitários Windows
-│   ├── setup.ps1             # Cria venv e instala dependências
-│   └── run.ps1               # Inicia a API (suporta -Reload e -Port)
-│
-├── venv/                     # Ambiente virtual Python (não versionado)
-├── Dockerfile                # Container multi-stage: Tesseract + Poppler
-├── docker-compose.yml        # Orquestração do container
-├── requirements.txt          # Dependências Python
-├── .gitignore
-└── README.md
-```
-
----
-
-## 🐳 Docker — API Web (FastAPI)
-
-O script pode ser servido como API HTTP via Docker, expondo todos os endpoints
-com documentação interativa automática (Swagger).
-
-### Subir a API
-
-```bash
-# Build + start (primeira vez)
-docker compose up --build
-
-# Execuções seguintes
-docker compose up
-```
-
-A API ficará disponível em `http://localhost:8000`.
-
-### Endpoints disponíveis
-
-| Método | Rota | Descrição |
-|---|---|---|
-| `GET` | `/` | **Interface Web (Frontend)** interativa |
-| `GET` | `/health` | Status da API |
-| `GET` | `/docs` | Swagger UI interativo |
-| `POST` | `/diagnostico` | Relatório do arquivo (inclui `formato_recomendado`) |
-| `POST` | `/extract` | Extração de texto (txt / json / blocos) |
-| `POST` | `/html` | HTML dark-theme completo |
-| `POST` | `/headings` | Lista de headings |
-| `POST` | `/figuras` | Figuras em ZIP ou JSON |
-| `POST` | `/tabelas` | Tabelas em JSON (PDF only) |
-
-### Exemplos com `curl`
-
-#### Diagnóstico
-```bash
-curl -F "arquivo=@livro.pdf" http://localhost:8000/diagnostico
-```
-
-#### Blocos para o Claude
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "modo=blocos" \
-     -F "tokens=3000" \
-     http://localhost:8000/extract
-```
-
-#### Apenas páginas 1-20
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "modo=blocos" \
-     -F "paginas=1-20" \
-     -F "tokens=4000" \
-     http://localhost:8000/extract
-```
-
-#### HTML dark-theme salvo em arquivo
-```bash
-curl -F "arquivo=@livro.pdf" \
-     http://localhost:8000/html \
-     -o livro.html
-```
-
-#### HTML com parâmetros (páginas, método, tamanho mínimo de figura, OCR nas figuras)
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "paginas=1-20" \
-     -F "metodo=texto" \
-     -F "tamanho_min_img=10" \
-     -F "ocr_figuras=true" \
-     http://localhost:8000/html \
-     -o livro_p1-20.html
-```
-
-#### HTML a partir de uma imagem (ex.: OCR)
-```bash
-curl -F "arquivo=@imagem.png" \
-     -F "metodo=ocr" \
-     http://localhost:8000/html \
-     -o imagem.html
-```
-
-#### Notebook
-```bash
-curl -F "arquivo=@notebook.ipynb" \
-     -F "modo=blocos" \
-     -F "tokens=2000" \
-     http://localhost:8000/extract
-```
-
-#### Baixar figuras como ZIP
-```bash
-curl -F "arquivo=@livro.pdf" \
-     -F "formato=zip" \
-     http://localhost:8000/figuras \
-     -o figuras.zip
-```
-
-### Python (requests)
-
-```python
-import requests
-
-# Blocos para o Claude
-with open("livro.pdf", "rb") as f:
-    r = requests.post(
-        "http://localhost:8000/extract",
-        files={"arquivo": f},
-        data={"modo": "blocos", "tokens": 3000},
-    )
-blocos = r.json()["blocos"]
-
-# Iterar e enviar ao Claude um a um
-for bloco in blocos:
-    print(f"Bloco {bloco['bloco']} — {len(bloco['conteudo'])} chars")
-```
-
-### Sem Docker (desenvolvimento local)
-
-```bash
-# Instalar dependências
-pip install -r requirements.txt
-
-# Rodar API com hot-reload
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
----
-
-## ❓ Problemas comuns
-
-**`❌ Arquivo não encontrado`**
