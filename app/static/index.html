@@ -513,7 +513,7 @@
                 <p class="muted small" style="margin-bottom:1rem">Cada tarefa tenta os provedores de cima para baixo. Se um falhar (cota esgotada, fora do ar, resposta inválida), passa para o próximo. Provedores sem chave são pulados.</p>
                 <div class="callout warn" style="margin-bottom:1.2rem">⚠️ Com uma API externa na lista, o texto dos trechos (e as imagens, em <em>Descrever figuras</em>) é enviado a esse provedor. Só com o Ollama, nada sai da sua máquina.</div>
                 <div class="row" style="margin-bottom:1.2rem">
-                    <button class="btn btn-secondary btn-sm" id="cfg-gratuito">☁️ Usar APIs gratuitas (Groq → Gemini → OpenRouter → local)</button>
+                    <button class="btn btn-secondary btn-sm" id="cfg-gratuito">☁️ Usar APIs gratuitas (Groq → Gemini → Mistral → OpenRouter → local)</button>
                     <button class="btn btn-secondary btn-sm" id="cfg-local">🏠 Só local (Ollama)</button>
                 </div>
                 <div id="cfg-tarefas"><div class="empty">Carregando...</div></div>
@@ -619,7 +619,7 @@
 
     // ══════════════════════ status dos provedores ══════════════════════
     const NOMES_TAREFA = { texto: 'Enriquecer', resumo: 'Resumo', visao: 'Figuras', resposta: 'Perguntas', embedding: 'Embeddings' };
-    const NOMES_PROV = { ollama: 'Ollama', groq: 'Groq', gemini: 'Gemini', openrouter: 'OpenRouter', deepseek: 'DeepSeek', huggingface: 'HF' };
+    const NOMES_PROV = { ollama: 'Ollama', groq: 'Groq', gemini: 'Gemini', openrouter: 'OpenRouter', mistral: 'Mistral', deepseek: 'DeepSeek', huggingface: 'HF' };
     let ultimoStatus = null;
 
     async function checarLLM() {

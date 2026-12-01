@@ -6,7 +6,7 @@ Provedores de LLM e a ordem de uso (fallback) de cada tarefa.
   Tarefas:   texto (enriquecer trechos), resumo, visao (descrever figuras),
              resposta (perguntas com citações)
   Provedores: ollama (local) e APIs compatíveis com OpenAI: Groq, Gemini,
-             OpenRouter, DeepSeek, Hugging Face
+             Mistral, OpenRouter, DeepSeek, Hugging Face
 
 Cada tarefa tem uma cadeia [{provedor, modelo}, ...]. A chamada vai para o
 primeiro provedor utilizável; se falhar (cota, fora do ar, JSON inválido), vai
@@ -78,6 +78,17 @@ PROVEDORES = {
                     "resposta": "deepseek-flash"},
         "nota": "Pago: contas novas não recebem crédito.",
     },
+    "mistral": {
+        "nome": "Mistral", "env": "MISTRAL_API_KEY", "gratuito": "sim, com restrição",
+        "url": "https://api.mistral.ai/v1",
+        "painel": "https://console.mistral.ai/api-keys",
+        "modelos": {"texto": "mistral-small-latest", "resumo": "mistral-medium-latest",
+                    "resposta": "mistral-medium-latest", "visao": "mistral-small-latest"},
+        # a Mistral recebe a imagem como texto ("image_url": "data:..."), não como objeto
+        "imagem_como_texto": True,
+        "nota": "Plano gratuito (Experiment) com limite baixo de requisições por segundo; "
+                "confira os limites da sua conta no console.",
+    },
     "huggingface": {
         "nome": "Hugging Face", "env": "HF_TOKEN", "gratuito": "não",
         "url": "https://router.huggingface.co/v1",
@@ -89,7 +100,7 @@ PROVEDORES = {
 }
 
 # Ordem sugerida para usar só cotas gratuitas, com o Ollama como última opção.
-ORDEM_GRATUITA = ["groq", "gemini", "openrouter", "ollama"]
+ORDEM_GRATUITA = ["groq", "gemini", "mistral", "openrouter", "ollama"]
 
 
 class ErroConfig(ValueError):

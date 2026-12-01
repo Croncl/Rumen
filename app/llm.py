@@ -266,9 +266,12 @@ def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
                  f"seguindo este JSON Schema:\n{json.dumps(schema, ensure_ascii=False)}")
     conteudo = prompt + instrucao
     if imagens:
+        from app import config
+        como_texto = config.PROVEDORES[provedor].get("imagem_como_texto")
         conteudo = [{"type": "text", "text": conteudo}] + [
-            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}
-            for b64 in imagens]
+            {"type": "image_url",
+             "image_url": url if como_texto else {"url": url}}
+            for url in (f"data:image/png;base64,{b64}" for b64 in imagens)]
     corpo = {
         "model": modelo, "temperature": 0,
         "messages": [{"role": "user", "content": conteudo}],

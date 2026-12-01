@@ -309,3 +309,14 @@ def test_progresso_mostra_onde_a_ia_esta_rodando(chamadas):
     # fora do `with`, nada é registrado
     llm.gerar_json("texto", "p3", SCHEMA)
     assert sum(u["chamadas"] for u in ia.resumo()["uso"]) == 2
+
+
+def test_mistral_recebe_imagem_como_texto(chamadas):
+    registro, respostas = chamadas
+    config.atualizar(chaves={"mistral": "k"})
+    respostas["mistral"] = '{"resumo": "ok"}'
+    llm.chat_json_externo("mistral", "mistral-small-latest", "descreva", SCHEMA, imagens=["QUJD"])
+    parte = registro[0][1]["messages"][0]["content"][1]
+    assert parte == {"type": "image_url", "image_url": "data:image/png;base64,QUJD"}
+    assert config.PROVEDORES["mistral"]["url"] == "https://api.mistral.ai/v1"
+    assert [i["provedor"] for i in config.cadeia_gratuita("visao")] == ["gemini", "mistral", "ollama"]
