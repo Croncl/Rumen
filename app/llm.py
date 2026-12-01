@@ -166,6 +166,10 @@ _pausa: dict = {}
 _pausa_lock = threading.Lock()
 
 
+# (provedor, modelo) que recusaram response_format=json_schema nesta execução
+_sem_json_schema: set = set()
+
+
 class ErroCota(ErroLLM):
     def __init__(self, msg: str, espera: float):
         super().__init__(msg)
@@ -225,11 +229,23 @@ def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
     corpo = {
         "model": modelo, "temperature": 0,
         "messages": [{"role": "user", "content": conteudo}],
-        "response_format": {"type": "json_object"},
         # modelos com raciocínio gastam tokens antes da resposta
         "max_tokens": max(2048, max_tokens * 4),
     }
-    r = _post_openai(provedor, corpo)
+    # Schema estrito quando o provedor/modelo aceita; senão, só "é JSON".
+    r = None
+    if (provedor, modelo) not in _sem_json_schema:
+        corpo["response_format"] = {"type": "json_schema", "json_schema": {
+            "name": "resposta", "schema": schema, "strict": False}}
+        try:
+            r = _post_openai(provedor, corpo)
+        except ErroLLM as e:
+            if "HTTP 400" not in str(e) and "HTTP 422" not in str(e):
+                raise
+            _sem_json_schema.add((provedor, modelo))
+    if r is None:
+        corpo["response_format"] = {"type": "json_object"}
+        r = _post_openai(provedor, corpo)
     try:
         texto = r["choices"][0]["message"].get("content") or ""
     except (KeyError, IndexError, TypeError) as e:
@@ -242,6 +258,46 @@ def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
     if faltando:
         raise ErroLLM(f"{provedor}/{modelo}: JSON sem os campos {faltando}")
     return obj
+
+
+def _achatar(v) -> list:
+    if isinstance(v, (list, tuple)):
+        return [x for i in v for x in _achatar(i)]
+    if isinstance(v, dict):
+        return [x for i in v.values() for x in _achatar(i)]
+    return [] if v is None else [v]
+
+
+def conformar(obj: dict, schema: dict) -> dict:
+    """
+    Ajusta a resposta aos tipos do schema, sem confiar no modelo: listas
+    aninhadas são achatadas (["a", ["b"]] → ["a", "b"]), números viram texto,
+    lista onde se espera texto vira texto, e valores fora do `enum` são
+    descartados (o chamador usa o padrão). Campos fora do schema são mantidos.
+    """
+    saida = dict(obj)
+    for campo, regra in (schema.get("properties") or {}).items():
+        if campo not in saida:
+            continue
+        v, tipo = saida[campo], regra.get("type")
+        if tipo == "string":
+            v = " ".join(str(x).strip() for x in _achatar(v) if str(x).strip())
+            if "enum" in regra and v not in regra["enum"]:
+                del saida[campo]
+                continue
+        elif tipo == "array":
+            item = (regra.get("items") or {}).get("type")
+            itens = _achatar(v)
+            if item == "string":
+                itens = [str(x).strip() for x in itens if str(x).strip()]
+            elif item == "integer":
+                itens = [int(x) for x in itens
+                         if isinstance(x, (int, float)) or str(x).strip().isdigit()]
+            v = itens
+        elif tipo == "boolean":
+            v = v if isinstance(v, bool) else str(v).strip().lower() in ("true", "1", "sim", "yes")
+        saida[campo] = v
+    return saida
 
 
 def _id(item: dict) -> str:
@@ -268,7 +324,7 @@ def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] =
             chaves[_id(item)] = k
             r = c.get(k)
             if r is not None:
-                return r, _id(item)
+                return conformar(r, schema), _id(item)
 
     erros = []
     for item in cad:
@@ -295,6 +351,7 @@ def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] =
         except ErroLLM as e:
             erros.append(str(e))
             continue
+        r = conformar(r, schema)
         if c:
             c.set(chaves[ident], r)
         return r, ident

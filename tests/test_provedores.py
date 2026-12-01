@@ -158,7 +158,8 @@ def test_requisicao_externa_com_imagem(chamadas):
     respostas["gemini"] = '{"resumo": "ok"}'
     llm.chat_json_externo("gemini", "m", "descreva", SCHEMA, imagens=["QUJD"])
     corpo = registro[0][1]
-    assert corpo["response_format"] == {"type": "json_object"}
+    assert corpo["response_format"]["type"] == "json_schema"
+    assert corpo["response_format"]["json_schema"]["schema"] == SCHEMA
     partes = corpo["messages"][0]["content"]
     assert partes[0]["type"] == "text" and "JSON Schema" in partes[0]["text"]
     assert partes[1]["image_url"]["url"] == "data:image/png;base64,QUJD"
@@ -233,3 +234,48 @@ def test_cors_fechado_por_padrao():
     r = TestClient(app).options("/config", headers={
         "Origin": "https://site-qualquer.example", "Access-Control-Request-Method": "PUT"})
     assert "access-control-allow-origin" not in r.headers
+
+
+def test_recua_para_json_object_quando_o_schema_e_recusado(chamadas, monkeypatch):
+    monkeypatch.setattr(llm, "_sem_json_schema", set())
+    enviados = []
+
+    def post_openai(provedor, corpo, timeout=0):
+        enviados.append(corpo["response_format"]["type"])
+        if corpo["response_format"]["type"] == "json_schema":
+            raise llm.ErroLLM("OpenRouter → HTTP 400: response_format not supported")
+        return {"choices": [{"message": {"content": '{"resumo": "ok"}'}}]}
+
+    monkeypatch.setattr(llm, "_post_openai", post_openai)
+    config.atualizar(chaves={"openrouter": "k"})
+    assert llm.chat_json_externo("openrouter", "m", "p", SCHEMA) == {"resumo": "ok"}
+    assert llm.chat_json_externo("openrouter", "m", "p", SCHEMA) == {"resumo": "ok"}
+    # a recusa fica lembrada: a segunda chamada já vai direto em json_object
+    assert enviados == ["json_schema", "json_object", "json_object"]
+
+
+def test_conformar_respostas_fora_do_formato():
+    from app.enriquecer import SCHEMA_CHUNK
+    from app.rag import SCHEMA_RESPOSTA
+    # o caso real (Groq, gpt-oss): "perguntas" como lista de listas
+    r = llm.conformar({"resumo": ["Parte 1.", "Parte 2."], "palavras_chave": ["a", ["b", 3]],
+                       "perguntas": [["O que é X?"], ["Como Y?", " "]],
+                       "qualidade": "excelente", "extra": 1}, SCHEMA_CHUNK)
+    assert r == {"resumo": "Parte 1. Parte 2.", "palavras_chave": ["a", "b", "3"],
+                 "perguntas": ["O que é X?", "Como Y?"], "extra": 1}   # enum inválido: descartado
+    r = llm.conformar({"resposta": "x", "citacoes": ["1", 2, [3], "dois"], "suficiente": "true"},
+                      SCHEMA_RESPOSTA)
+    assert r["citacoes"] == [1, 2, 3] and r["suficiente"] is True
+
+
+def test_enriquecimento_sobrevive_a_resposta_torta(chamadas):
+    from app import enriquecer as enr
+    registro, respostas = chamadas
+    config.atualizar(tarefas={"texto": _cadeia("groq")}, chaves={"groq": "k"})
+    respostas["groq"] = json.dumps({"resumo": "R", "palavras_chave": [["k1"], "k2"],
+                                    "perguntas": [["P1?"], ["P2?"]], "qualidade": ["boa"]})
+    chunks = [{"texto": "algum texto", "secao": ["S"]}]
+    enr.enriquecer_chunks(chunks, "Doc")
+    e = chunks[0]["enriquecimento"]
+    assert e["perguntas"] == ["P1?", "P2?"] and e["palavras_chave"] == ["k1", "k2"]
+    assert e["qualidade"] == "boa" and e["modelo"] == "groq:m-groq"
