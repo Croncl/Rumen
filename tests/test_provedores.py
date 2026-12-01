@@ -279,3 +279,33 @@ def test_enriquecimento_sobrevive_a_resposta_torta(chamadas):
     e = chunks[0]["enriquecimento"]
     assert e["perguntas"] == ["P1?", "P2?"] and e["palavras_chave"] == ["k1", "k2"]
     assert e["qualidade"] == "boa" and e["modelo"] == "groq:m-groq"
+
+
+def test_progresso_mostra_onde_a_ia_esta_rodando(chamadas):
+    from app.jobs import UsoIA
+    _, respostas = chamadas
+    config.atualizar(tarefas={"texto": _cadeia("groq", "ollama")}, chaves={"groq": "k"})
+    respostas["groq"] = '{"resumo": "remoto"}'
+    respostas["ollama"] = {"resumo": "local"}
+    ia = UsoIA()
+    with llm.observar(ia.registrar):
+        llm.gerar_json("texto", "p1", SCHEMA, cache_chave=("t",))
+        r = ia.resumo()
+        assert r["atual"]["provedor"] == "groq" and not r["atual"]["local"]
+        assert not r["atual"]["fallback"] and r["fallbacks"] == []
+
+        respostas["groq"] = llm.ErroCota("Groq: limite", espera=30)
+        llm.gerar_json("texto", "p2", SCHEMA)
+        r = ia.resumo()
+        assert r["atual"] == {**r["atual"], "provedor": "ollama", "local": True, "fallback": True}
+        assert r["fallbacks"][-1]["falhas"] == [
+            {"provedor": "groq", "modelo": "m-groq", "motivo": "limite de uso atingido (429)"}]
+        assert r["fallbacks"][-1]["provedor"] == "ollama"
+
+        llm.gerar_json("texto", "p1", SCHEMA, cache_chave=("t",))      # do cache
+    uso = {u["provedor"]: u for u in ia.resumo()["uso"]}
+    assert uso["groq"]["chamadas"] == 1 and uso["groq"]["cache"] == 1
+    assert uso["ollama"]["chamadas"] == 1 and uso["ollama"]["local"]
+    # fora do `with`, nada é registrado
+    llm.gerar_json("texto", "p3", SCHEMA)
+    assert sum(u["chamadas"] for u in ia.resumo()["uso"]) == 2

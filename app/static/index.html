@@ -307,6 +307,12 @@
         .snippet.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
         .katex-display { margin: 0.4rem 0; overflow-x: auto; overflow-y: hidden; padding: 0.2rem 0; }
         .katex { white-space: normal; color: #e2e8f0; }
+        .ia-box { margin-top: 0.7rem; }
+        .ia-onde { padding: 0.55rem 0.8rem; border-radius: 8px; font-size: 0.92rem; border: 1px solid var(--glass-border); }
+        .ia-onde.remoto { background: rgba(129,140,248,0.10); border-color: rgba(129,140,248,0.35); }
+        .ia-onde.local { background: rgba(74,222,128,0.08); border-color: rgba(74,222,128,0.30); }
+        .ia-box .tags { margin-top: 0.5rem; }
+        .ia-fallbacks { margin-top: 0.5rem; line-height: 1.5; }
         .section-title { font-size: 1rem; font-weight: 600; margin: 1.4rem 0 0.2rem; }
         .cfg-tarefa { margin-bottom: 1.3rem; }
         .cfg-tarefa .sec-title { margin-bottom: 0.5rem; }
@@ -855,6 +861,35 @@
         }
     }
 
+    // Onde a IA está rodando: provedor atual, uso por provedor e últimos fallbacks.
+    function renderIA(j) {
+        const ia = j.ia;
+        if (!ia || (!ia.atual && !(ia.uso || []).length && !(ia.fallbacks || []).length)) return '';
+        const nome = (p) => NOMES_PROV[p] || p;
+        let h = '';
+        if (j.estado === 'executando' && ia.atual) {
+            const a = ia.atual;
+            h += `<div class="ia-onde ${a.local ? 'local' : 'remoto'}">
+                ${a.local ? '💻 Local' : '🌐 Remoto'}${a.fallback ? ' <span class="tag warn">fallback</span>' : ''}:
+                <strong>${esc(nome(a.provedor))}</strong> · <code>${esc(a.modelo)}</code>
+                <span class="muted">· ${esc(NOMES_TAREFA[a.tarefa] || a.tarefa)}</span></div>`;
+        }
+        const uso = (ia.uso || []).filter(u => u.chamadas || u.cache);
+        if (uso.length) {
+            h += `<div class="tags">${uso.map(u => `<span class="tag ${u.local ? '' : 'run'}" title="${esc(u.provedor + ':' + u.modelo)}">
+                ${u.local ? '💻' : '🌐'} ${esc(nome(u.provedor))} ${esc(u.modelo.split('/').pop())}: ${u.chamadas}${u.cache ? ` <span class="muted">(+${u.cache} do cache)</span>` : ''}</span>`).join('')}</div>`;
+        }
+        const fbs = (ia.fallbacks || []).slice(-3).reverse();
+        if (fbs.length) {
+            h += `<div class="ia-fallbacks small muted">${fbs.map(f =>
+                `↪ ${new Date(f.em * 1000).toLocaleTimeString('pt-BR')} · ${esc(NOMES_TAREFA[f.tarefa] || f.tarefa)}: `
+                + f.falhas.map(x => `${esc(nome(x.provedor))} (${esc(x.motivo)})`).join(', ')
+                + ` → ${f.provedor ? `<strong>${esc(nome(f.provedor))}</strong>` : '<span style="color:var(--accent)">nenhum respondeu</span>'}`
+            ).join('<br>')}</div>`;
+        }
+        return `<div class="ia-box">${h}</div>`;
+    }
+
     function renderJob(j) {
         const [rotulo, cls] = ESTADOS[j.estado] || [j.estado, ''];
         const ativo = j.estado === 'na_fila' || j.estado === 'executando';
@@ -883,6 +918,7 @@
                 <span class="tag ${cls}">${esc(rotulo)}</span>
             </div>
             ${corpo}
+            ${renderIA(j)}
             ${feitas ? `<div class="tags">${feitas}</div>` : ''}
             ${j.erro ? `<div class="err-text">${esc(j.erro)}</div>` : ''}
             ${acoes}

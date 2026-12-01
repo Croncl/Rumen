@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -164,6 +165,48 @@ TIMEOUT_EXTERNO = int(os.getenv("RUMEN_TIMEOUT_EXTERNO", "120"))
 # provedor → instante até o qual fica em pausa (após HTTP 429 / cota esgotada)
 _pausa: dict = {}
 _pausa_lock = threading.Lock()
+
+
+# ── Observação: quem respondeu cada chamada (para o progresso dos jobs) ──
+_obs = threading.local()
+
+
+class observar:
+    """`with llm.observar(fn):` → fn(evento) a cada chamada de `gerar_json` nesta
+    thread. Evento: {tarefa, provedor, modelo, posicao (0 = primeiro da ordem),
+    cache, falhas: [{provedor, modelo, motivo}]}; provedor None se todos falharam."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __enter__(self):
+        self.anterior = getattr(_obs, "fn", None)
+        _obs.fn = self.fn
+        return self
+
+    def __exit__(self, *exc):
+        _obs.fn = self.anterior
+
+
+def _notificar(**evento) -> None:
+    fn = getattr(_obs, "fn", None)
+    if fn:
+        try:
+            fn(evento)
+        except Exception:   # noqa: BLE001 — observar nunca pode quebrar a chamada
+            pass
+
+
+def _motivo(erro: Exception) -> str:
+    if isinstance(erro, ErroCota):
+        return "limite de uso atingido (429)"
+    t = str(erro)
+    if "indisponível" in t:
+        return "fora do ar"
+    if "JSON" in t or "sem os campos" in t:
+        return "resposta em formato inválido"
+    m = re.search(r"HTTP (\d{3})", t)
+    return f"erro HTTP {m.group(1)}" if m else t[:120]
 
 
 # (provedor, modelo) que recusaram response_format=json_schema nesta execução
@@ -319,15 +362,17 @@ def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] =
     c = cache() if cache_chave else None
     chaves = {}
     if c:
-        for item in cad:
+        for n, item in enumerate(cad):
             k = Cache.chave(*cache_chave, _id(item), prompt, *cache_extra)
             chaves[_id(item)] = k
             r = c.get(k)
             if r is not None:
+                _notificar(tarefa=tarefa, provedor=item["provedor"], modelo=item["modelo"],
+                           posicao=n, cache=True, falhas=[])
                 return conformar(r, schema), _id(item)
 
-    erros = []
-    for item in cad:
+    erros, falhas = [], []
+    for n, item in enumerate(cad):
         p, ident = item["provedor"], _id(item)
         if not config.utilizavel(p):
             continue
@@ -335,6 +380,8 @@ def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] =
             ate = _pausa.get(p, 0)
         if ate > time.time():
             erros.append(f"{ident}: em pausa por limite de uso ({int(ate - time.time())} s)")
+            falhas.append({"provedor": p, "modelo": item["modelo"],
+                           "motivo": f"em pausa por limite de uso ({int(ate - time.time())} s)"})
             continue
         try:
             if p == "ollama":
@@ -347,14 +394,20 @@ def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] =
             with _pausa_lock:
                 _pausa[p] = time.time() + min(e.espera, 3600)
             erros.append(str(e))
+            falhas.append({"provedor": p, "modelo": item["modelo"], "motivo": _motivo(e)})
             continue
         except ErroLLM as e:
             erros.append(str(e))
+            falhas.append({"provedor": p, "modelo": item["modelo"], "motivo": _motivo(e)})
             continue
         r = conformar(r, schema)
         if c:
             c.set(chaves[ident], r)
+        _notificar(tarefa=tarefa, provedor=p, modelo=item["modelo"], posicao=n,
+                   cache=False, falhas=falhas)
         return r, ident
+    _notificar(tarefa=tarefa, provedor=None, modelo=None, posicao=None, cache=False,
+               falhas=falhas)
     if not erros:
         raise ErroLLM(f"Nenhum provedor utilizável para '{tarefa}': configure uma chave "
                       "de API ou inclua o Ollama na ordem.")

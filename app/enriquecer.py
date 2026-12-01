@@ -338,6 +338,8 @@ def gerar_embeddings(chunks: list, modelo: str = llm.MODELO_EMBED, lote: int = 1
         progresso("embeddings", feito, len(alvos))
         grupo = pendentes[i:i + lote]
         vetores = llm.embed(modelo, [texto_para_embedding(c) for c, _ in grupo])
+        llm._notificar(tarefa="embedding", provedor="ollama", modelo=modelo, posicao=0,
+                       cache=False, falhas=[], quantidade=len(grupo))
         for (c, chave), vec in zip(grupo, vetores):
             c["embedding"] = vec
             cache.set(chave, vec)

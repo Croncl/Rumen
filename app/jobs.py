@@ -80,6 +80,39 @@ def caminho_resultado(job_id: str) -> Path:
     return _dir(job_id) / "resultado.json"
 
 
+class UsoIA:
+    """Junta os eventos de `llm.observar`: onde a IA está rodando agora, quantas
+    chamadas cada provedor atendeu e os últimos fallbacks (com o motivo)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.atual = None
+        self.uso: dict = {}         # "provedor:modelo" → {provedor, modelo, local, chamadas, cache}
+        self.fallbacks: list = []   # últimos eventos em que o primeiro da ordem não respondeu
+
+    def registrar(self, ev: dict) -> None:
+        with self._lock:
+            p, m = ev.get("provedor"), ev.get("modelo")
+            if p:
+                k = f"{p}:{m}"
+                u = self.uso.setdefault(k, {"provedor": p, "modelo": m, "local": p == "ollama",
+                                            "chamadas": 0, "cache": 0})
+                u["cache" if ev.get("cache") else "chamadas"] += ev.get("quantidade", 1)
+                if not ev.get("cache"):
+                    self.atual = {"tarefa": ev.get("tarefa"), "provedor": p, "modelo": m,
+                                  "local": p == "ollama", "fallback": bool(ev.get("posicao")),
+                                  "em": time.time()}
+            if ev.get("falhas"):
+                self.fallbacks.append({"em": time.time(), "tarefa": ev.get("tarefa"),
+                                       "falhas": ev["falhas"], "provedor": p, "modelo": m})
+                del self.fallbacks[:-5]
+
+    def resumo(self) -> dict:
+        with self._lock:
+            return {"atual": self.atual, "uso": list(self.uso.values()),
+                    "fallbacks": list(self.fallbacks)}
+
+
 def criar(arquivo_tmp: Path, nome: str, funcao: Callable, **kwargs) -> str:
     """
     Move o arquivo para a pasta do job e agenda `funcao(caminho, nome, progresso=..., **kwargs)`,
@@ -93,22 +126,27 @@ def criar(arquivo_tmp: Path, nome: str, funcao: Callable, **kwargs) -> str:
     _gravar(job_id, id=job_id, arquivo=nome, estado="na_fila", pid=_PID,
             criado_em=time.time(), etapa=None, feito=0, total=0, etapas_concluidas=[])
 
+    ia = UsoIA()
+
     def _progresso(etapa: str, feito: int, total: int):
         s = status(job_id) or {}
         concluidas = s.get("etapas_concluidas", [])
         if s.get("etapa") and s.get("etapa") != etapa and s["etapa"] not in concluidas:
             concluidas.append(s["etapa"])
-        _gravar(job_id, etapa=etapa, feito=feito, total=total, etapas_concluidas=concluidas)
+        _gravar(job_id, etapa=etapa, feito=feito, total=total, etapas_concluidas=concluidas,
+                ia=ia.resumo())
 
     def _rodar():
+        from app import llm
         _gravar(job_id, estado="executando", iniciado_em=time.time())
         try:
-            resultado = funcao(str(entrada), nome, progresso=_progresso, **kwargs)
+            with llm.observar(ia.registrar):
+                resultado = funcao(str(entrada), nome, progresso=_progresso, **kwargs)
             caminho_resultado(job_id).write_text(json.dumps(resultado, ensure_ascii=False), "utf-8")
-            _gravar(job_id, estado="concluido", concluido_em=time.time())
+            _gravar(job_id, estado="concluido", concluido_em=time.time(), ia=ia.resumo())
         except Exception as e:  # noqa: BLE001 — o erro vai para o status do job
             _gravar(job_id, estado="erro", erro=f"{type(e).__name__}: {e}",
-                    detalhe=traceback.format_exc(limit=5))
+                    detalhe=traceback.format_exc(limit=5), ia=ia.resumo())
         finally:
             entrada.unlink(missing_ok=True)
 
