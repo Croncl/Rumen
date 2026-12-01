@@ -26,6 +26,7 @@ from app import config
 from app import ingest as ing
 from app import llm
 from app.chunking import contar_tokens
+from app.limpeza import tipo_sem_conteudo
 
 VERSAO_PROMPTS = "2026-11-30.1"
 Progresso = Optional[Callable[[str, int, int], None]]
@@ -168,6 +169,14 @@ def enriquecer_chunks(chunks: list, titulo: str, modelo: Optional[str] = None,
     alvos = [c for c in chunks if c["texto"].strip()]
     for n, c in enumerate(alvos, 1):
         progresso("enriquecimento", n - 1, len(alvos))
+        # sumário, índice remissivo, referências: não gasta chamada de LLM
+        pulado = tipo_sem_conteudo(c["texto"]) if c.get("tipo", "texto") == "texto" else None
+        if pulado:
+            c["enriquecimento"] = {"resumo": "", "palavras_chave": [], "perguntas": [],
+                                   "qualidade": "sem_conteudo", "modelo": "heurística",
+                                   "pulado": pulado}
+            llm._notificar(tarefa="texto", pulado=pulado)
+            continue
         prompt = PROMPT_CHUNK.format(idioma=idioma, titulo=titulo,
                                      secao=" > ".join(c["secao"]) or "(nenhuma)", texto=c["texto"])
         try:

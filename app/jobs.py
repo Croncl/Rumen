@@ -89,9 +89,13 @@ class UsoIA:
         self.atual = None
         self.uso: dict = {}         # "provedor:modelo" → {provedor, modelo, local, chamadas, cache}
         self.fallbacks: list = []   # últimos eventos em que o primeiro da ordem não respondeu
+        self.pulados: dict = {}     # trechos sem conteúdo que nem foram ao LLM, por tipo
 
     def registrar(self, ev: dict) -> None:
         with self._lock:
+            if ev.get("pulado"):
+                self.pulados[ev["pulado"]] = self.pulados.get(ev["pulado"], 0) + 1
+                return
             p, m = ev.get("provedor"), ev.get("modelo")
             if p:
                 k = f"{p}:{m}"
@@ -110,7 +114,7 @@ class UsoIA:
     def resumo(self) -> dict:
         with self._lock:
             return {"atual": self.atual, "uso": list(self.uso.values()),
-                    "fallbacks": list(self.fallbacks)}
+                    "fallbacks": list(self.fallbacks), "pulados": dict(self.pulados)}
 
 
 def criar(arquivo_tmp: Path, nome: str, funcao: Callable, **kwargs) -> str:

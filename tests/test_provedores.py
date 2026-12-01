@@ -401,3 +401,20 @@ def test_400_que_nao_e_de_formato_nao_fica_registrado(chamadas, monkeypatch):
     with pytest.raises(llm.ErroLLM, match="no provider"):
         llm.chat_json_externo("modelscope", "X", "p", SCHEMA)
     assert llm._nivel_formato == {}
+
+
+def test_enriquecimento_pula_trechos_sem_conteudo(chamadas):
+    from app import enriquecer as enr
+    from app.jobs import UsoIA
+    from tests.test_limpeza import REFS_ABNT
+    registro, respostas = chamadas
+    respostas["ollama"] = {"resumo": "R", "palavras_chave": [], "perguntas": [], "qualidade": "boa"}
+    chunks = [{"texto": "Texto normal do capítulo.", "secao": ["S"], "tipo": "texto"},
+              {"texto": REFS_ABNT, "secao": ["Referências"], "tipo": "texto"}]
+    ia = UsoIA()
+    with llm.observar(ia.registrar):
+        enr.enriquecer_chunks(chunks, "Doc")
+    assert len(registro) == 1                                   # só o trecho normal foi ao LLM
+    assert chunks[1]["enriquecimento"]["qualidade"] == "sem_conteudo"
+    assert chunks[1]["enriquecimento"]["pulado"] == "referências"
+    assert ia.resumo()["pulados"] == {"referências": 1}

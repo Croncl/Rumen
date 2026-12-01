@@ -292,6 +292,7 @@ curl "http://localhost:8000/jobs/<id>/resultado?formato=jsonl" -o livro.jsonl
 curl http://localhost:8000/llm/status                   # Ollama e modelos instalados
 ```
 
+- **Trechos sem conteúdo não vão para a IA.** Antes de enriquecer, uma heurística identifica trechos que são inteiramente sumário, índice remissivo ou lista de referências. Eles são marcados como `sem_conteudo` (com `pulado` indicando o tipo), ficam fora da busca, como já acontecia quando o LLM os classificava assim, e não gastam chamada. A heurística é conservadora: trechos mistos (fim de capítulo seguido do início das referências) e cabeçalhos de artigo continuam indo para a IA. Calibrada em artigos, livros, um manual e uma instrução normativa, sem nenhum falso positivo. O card do job mostra quantos foram pulados.
 - Todas as respostas passam por **cache em SQLite**, com chave por modelo, versão do prompt e entrada. Reprocessar o mesmo arquivo é quase instantâneo.
 - O processamento para após 3 falhas seguidas (Ollama fora do ar, por exemplo) e verifica os modelos **antes** de começar.
 - Os modelos locais padrão são configuráveis por variável de ambiente: `OLLAMA_URL`, `RUMEN_MODELO_TEXTO`, `RUMEN_MODELO_RESUMO`, `RUMEN_MODELO_VISAO`, `RUMEN_MODELO_EMBED`, `RUMEN_CACHE`, `RUMEN_DATA_DIR`.

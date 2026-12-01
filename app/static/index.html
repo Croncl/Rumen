@@ -864,7 +864,8 @@
     // Onde a IA está rodando: provedor atual, uso por provedor e últimos fallbacks.
     function renderIA(j) {
         const ia = j.ia;
-        if (!ia || (!ia.atual && !(ia.uso || []).length && !(ia.fallbacks || []).length)) return '';
+        const pulados = Object.entries(ia && ia.pulados || {});
+        if (!ia || (!ia.atual && !(ia.uso || []).length && !(ia.fallbacks || []).length && !pulados.length)) return '';
         const nome = (p) => NOMES_PROV[p] || p;
         let h = '';
         if (j.estado === 'executando' && ia.atual) {
@@ -878,6 +879,11 @@
         if (uso.length) {
             h += `<div class="tags">${uso.map(u => `<span class="tag ${u.local ? '' : 'run'}" title="${esc(u.provedor + ':' + u.modelo)}">
                 ${u.local ? '💻' : '🌐'} ${esc(nome(u.provedor))} ${esc(u.modelo.split('/').pop())}: ${u.chamadas}${u.cache ? ` <span class="muted">(+${u.cache} do cache)</span>` : ''}</span>`).join('')}</div>`;
+        }
+        if (pulados.length) {
+            const total = pulados.reduce((a, [, n]) => a + n, 0);
+            h += `<div class="small muted" style="margin-top:0.4rem" title="Trechos identificados como sumário, índice ou referências: não foram enviados à IA e ficam fora da busca.">
+                ⏭ ${total} trecho(s) sem conteúdo não enviado(s) à IA: ${pulados.map(([t, n]) => `${esc(t)} ${n}`).join(', ')}</div>`;
         }
         const fbs = (ia.fallbacks || []).slice(-3).reverse();
         if (fbs.length) {
