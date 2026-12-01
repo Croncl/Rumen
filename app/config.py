@@ -91,15 +91,21 @@ PROVEDORES = {
     },
     "modelscope": {
         "nome": "ModelScope", "env": "MODELSCOPE_API_KEY", "gratuito": "sim, com restrição",
-        "url": "https://api-inference.modelscope.cn/v1",
-        "painel": "https://modelscope.cn/my/myaccesstoken",
-        "modelos": {"texto": "Qwen/Qwen3-30B-A3B-Instruct-2507",
-                    "resumo": "Qwen/Qwen3-235B-A22B-Instruct-2507",
-                    "resposta": "Qwen/Qwen3-235B-A22B-Instruct-2507",
-                    "visao": "Qwen/Qwen2.5-VL-72B-Instruct"},
-        "nota": "Cota gratuita diária (cerca de 2.000 chamadas, com limite por modelo); exige "
-                "conta ModelScope vinculada à Alibaba Cloud. Os modelos disponíveis mudam: "
-                "confira no site e use Testar.",
+        # O token só vale no site em que foi criado: .ai (internacional) ou .cn (China)
+        "url": "https://api-inference.modelscope.ai/v1",
+        "painel": "https://www.modelscope.ai/my/myaccesstoken",
+        "sites": {
+            "ai": {"nome": "modelscope.ai (internacional)",
+                   "url": "https://api-inference.modelscope.ai/v1",
+                   "painel": "https://www.modelscope.ai/my/myaccesstoken"},
+            "cn": {"nome": "modelscope.cn (China)",
+                   "url": "https://api-inference.modelscope.cn/v1",
+                   "painel": "https://modelscope.cn/my/myaccesstoken"},
+        },
+        "modelos": {"texto": "Qwen/Qwen3.8-27B", "resumo": "Qwen/Qwen3.5-122B-A10B",
+                    "resposta": "Qwen/Qwen3.5-122B-A10B", "visao": "Qwen/Qwen3.8-27B"},
+        "nota": "Cota gratuita diária (cerca de 2.000 chamadas, 500 por modelo). O token só "
+                "vale no site em que foi criado (.ai ou .cn). Os modelos mudam: use Testar.",
     },
     "huggingface": {
         "nome": "Hugging Face", "env": "HF_TOKEN", "gratuito": "não",
@@ -194,6 +200,25 @@ def _gravar_env(variavel: str, valor: Optional[str]) -> None:
     os.chmod(p, 0o600)
 
 
+def site(provedor: str) -> Optional[str]:
+    """Site escolhido para provedores com mais de um endpoint oficial (ModelScope)."""
+    sites = PROVEDORES[provedor].get("sites")
+    if not sites:
+        return None
+    with _lock:
+        d = _ler()
+    escolhido = d.get("sites", {}).get(provedor)
+    return escolhido if escolhido in sites else next(iter(sites))
+
+
+def endpoint(provedor: str) -> dict:
+    """URL e painel efetivos. Só endereços do catálogo: a chave nunca é enviada
+    para um endereço digitado pelo usuário."""
+    info = PROVEDORES[provedor]
+    s = site(provedor)
+    return info["sites"][s] if s else {"url": info.get("url"), "painel": info.get("painel")}
+
+
 def modelo_local_padrao(tarefa: str) -> str:
     from app import llm
     return {"texto": llm.MODELO_TEXTO, "resumo": llm.MODELO_RESUMO,
@@ -258,7 +283,8 @@ def _validar_cadeia(tarefa: str, cad) -> list:
     return saida
 
 
-def atualizar(tarefas: Optional[dict] = None, chaves: Optional[dict] = None) -> None:
+def atualizar(tarefas: Optional[dict] = None, chaves: Optional[dict] = None,
+              sites: Optional[dict] = None) -> None:
     """`tarefas`: {tarefa: cadeia}. `chaves`: {provedor: "chave" | "" | None};
     vazio ou None remove a chave gravada."""
     with _lock:
@@ -273,7 +299,11 @@ def atualizar(tarefas: Optional[dict] = None, chaves: Optional[dict] = None) -> 
             if PROVEDORES[p]["env"] in _do_shell:
                 raise ErroConfig(f"{PROVEDORES[p]['env']} está definida no ambiente do servidor; "
                                  "altere-a lá (o .env não a substituiria).")
-        if tarefas:
+        for p, sv in (sites or {}).items():
+            if sv not in (PROVEDORES.get(p, {}).get("sites") or {}):
+                raise ErroConfig(f"Site inválido para {p!r}: {sv!r}")
+            d.setdefault("sites", {})[p] = sv
+        if tarefas or sites:
             _gravar(d)
         for p, k in (chaves or {}).items():
             k = (k or "").strip()
@@ -293,7 +323,9 @@ def publico() -> dict:
             p: {"nome": i["nome"], "local": bool(i.get("local")), "gratuito": i["gratuito"],
                 "tem_chave": bool(chave(p)) if not i.get("local") else None,
                 "origem_chave": origem_chave(p), "env": i.get("env"),
-                "painel": i.get("painel"), "nota": i.get("nota"),
+                "painel": endpoint(p)["painel"], "nota": i.get("nota"),
+                "site": site(p),
+                "sites": {k: v["nome"] for k, v in (i.get("sites") or {}).items()} or None,
                 "modelos": i["modelos"] if not i.get("local")
                 else {t: modelo_local_padrao(t) for t in TAREFAS}}
             for p, i in PROVEDORES.items()},

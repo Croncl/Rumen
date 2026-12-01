@@ -307,7 +307,7 @@ Além do Ollama, cada tarefa pode usar APIs externas compatíveis com OpenAI:
 | OpenRouter | `OPENROUTER_API_KEY` | sim, com restrição (50 req/dia) | `openrouter/free` |
 | DeepSeek | `DEEPSEEK_API_KEY` | não | `deepseek-flash` |
 | Mistral | `MISTRAL_API_KEY` | sim, com restrição (plano Experiment) | `mistral-small-latest` (também descreve figuras), `mistral-medium-latest` |
-| ModelScope | `MODELSCOPE_API_KEY` | sim, com restrição (cota diária; conta vinculada à Alibaba Cloud) | `Qwen/Qwen3-235B-A22B-Instruct-2507`, `Qwen/Qwen2.5-VL-72B-Instruct` (figuras) |
+| ModelScope | `MODELSCOPE_API_KEY` | sim, com restrição (~2.000 chamadas/dia, 500 por modelo) | `Qwen/Qwen3.8-27B` (também descreve figuras), `Qwen/Qwen3.5-122B-A10B` |
 | Hugging Face | `HF_TOKEN` | não (exige créditos) | `openai/gpt-oss-120b` |
 
 As cotas gratuitas mudam com frequência. Confira as da sua conta no painel de cada provedor.
@@ -318,6 +318,8 @@ As cotas gratuitas mudam com frequência. Confira as da sua conta no painel de c
 - **Chaves no `.env`.** Na aba Configurações, você escolhe o provedor, cola a chave e ela é gravada no `.env` local (raiz do projeto, ou `RUMEN_ENV_FILE`; no Docker, `/data/.env`), com permissão 600 e já ignorado pelo git. Passa a valer na hora e é carregada de novo ao iniciar a API e as CLIs. Depois disso, a interface e a API só informam **se** a chave existe e de onde veio, nunca o valor. Uma variável definida no shell antes de iniciar tem precedência e não pode ser trocada pela interface.
 - **Modelos locais.** Para o Ollama, o modelo é escolhido numa lista com o que está instalado, filtrada pela capacidade que o próprio Ollama informa: modelos de texto para enriquecer, resumo e perguntas; só modelos com visão para descrever figuras. Os de embedding não aparecem nessas listas.
 - **Segurança.** A API não tem senha. Por isso o CORS fica fechado (só a própria interface usa a API; para liberar outras origens, use `RUMEN_CORS`) e o Docker publica a porta só em `127.0.0.1`.
+- **ModelScope tem dois sites**, e o token só vale naquele em que foi criado: modelscope.ai (internacional, `https://api-inference.modelscope.ai/v1`, o padrão) ou modelscope.cn (China). O site é escolhido no cartão da chave. Só esses dois endereços oficiais são aceitos.
+- **Erros de conta** (401 chave inválida, 402 sem crédito ou assinatura, 403 acesso negado) põem o provedor em pausa por 1 hora, para o job não insistir nele. Salvar uma chave nova ou um *Testar* bem-sucedido tira o provedor da pausa.
 - **Embeddings ficam no Ollama** (`bge-m3`). Trocar o modelo exigiria reindexar a biblioteca, e a maioria das APIs gratuitas não oferece embeddings.
 - Cada trecho registra qual provedor respondeu (`enriquecimento.modelo`, por exemplo `groq:openai/gpt-oss-120b`), e o cache guarda as respostas por provedor e modelo.
 

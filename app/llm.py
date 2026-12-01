@@ -200,6 +200,9 @@ def _notificar(**evento) -> None:
 def _motivo(erro: Exception) -> str:
     if isinstance(erro, ErroCota):
         return "limite de uso atingido (429)"
+    if isinstance(erro, ErroConta):
+        return {401: "chave inválida (401)", 402: "sem crédito ou assinatura (402)",
+                403: "acesso negado (403)"}[erro.codigo]
     t = str(erro)
     if "indisponível" in t:
         return "fora do ar"
@@ -211,6 +214,14 @@ def _motivo(erro: Exception) -> str:
 
 # (provedor, modelo) → nível de response_format aceito (ver chat_json_externo)
 _nivel_formato: dict = {}
+
+
+class ErroConta(ErroLLM):
+    """Chave inválida (401), sem crédito/assinatura (402) ou sem permissão (403)."""
+
+    def __init__(self, msg: str, codigo: int):
+        super().__init__(msg)
+        self.codigo = codigo
 
 
 class ErroCota(ErroLLM):
@@ -226,7 +237,7 @@ def _post_openai(provedor: str, corpo: dict, timeout: int = TIMEOUT_EXTERNO) -> 
     if not chave:
         raise ErroLLM(f"{info['nome']}: chave de API não configurada ({info['env']}).")
     req = urllib.request.Request(
-        f"{info['url']}/chat/completions", data=json.dumps(corpo).encode("utf-8"),
+        f"{config.endpoint(provedor)['url']}/chat/completions", data=json.dumps(corpo).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {chave}",
                  "User-Agent": "Rumen/2.0", "X-Title": "Rumen"})
     try:
@@ -241,6 +252,9 @@ def _post_openai(provedor: str, corpo: dict, timeout: int = TIMEOUT_EXTERNO) -> 
                 espera = 60.0
             raise ErroCota(f"{info['nome']}: limite de uso atingido (HTTP 429). {detalhe}",
                            espera) from e
+        if e.code in (401, 402, 403):
+            # problema da conta (chave, crédito, permissão): não adianta insistir no job
+            raise ErroConta(f"{info['nome']} → HTTP {e.code}: {detalhe}", e.code) from e
         raise ErroLLM(f"{info['nome']} → HTTP {e.code}: {detalhe}") from e
     except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
         raise ErroLLM(f"{info['nome']} indisponível: {e}") from e
@@ -284,7 +298,7 @@ def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
     formatos = [{"type": "json_schema", "json_schema": {
                     "name": "resposta", "schema": schema, "strict": False}},
                 {"type": "json_object"}, None]
-    nivel = _nivel_formato.get((provedor, modelo), 0)
+    inicial = nivel = _nivel_formato.get((provedor, modelo), 0)
     while True:
         if formatos[nivel]:
             corpo["response_format"] = formatos[nivel]
@@ -296,9 +310,10 @@ def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
         except ErroLLM as e:
             recusado = "HTTP 400" in str(e) or "HTTP 422" in str(e)
             if not recusado or nivel == len(formatos) - 1:
-                raise
+                raise   # 400 em todos os níveis: o problema não era o formato
             nivel += 1
-            _nivel_formato[(provedor, modelo)] = nivel
+    if nivel != inicial:   # só lembra o nível que de fato funcionou
+        _nivel_formato[(provedor, modelo)] = nivel
     try:
         texto = r["choices"][0]["message"].get("content") or ""
     except (KeyError, IndexError, TypeError) as e:
@@ -400,9 +415,10 @@ def gerar_json(tarefa: str, prompt: str, schema: dict, imagens: Optional[list] =
             else:
                 r = chat_json_externo(p, item["modelo"], prompt, schema, imagens=imagens,
                                       max_tokens=max_tokens)
-        except ErroCota as e:
+        except (ErroCota, ErroConta) as e:
+            espera = e.espera if isinstance(e, ErroCota) else 3600
             with _pausa_lock:
-                _pausa[p] = time.time() + min(e.espera, 3600)
+                _pausa[p] = time.time() + min(espera, 3600)
             erros.append(str(e))
             falhas.append({"provedor": p, "modelo": item["modelo"], "motivo": _motivo(e)})
             continue
@@ -449,6 +465,12 @@ def verificar_tarefas(*tarefas: str, embeddings: bool = False) -> None:
                           "Confira a aba Configurações.")
 
 
+def liberar(provedor: str) -> None:
+    """Tira o provedor da pausa (após corrigir chave/site ou um teste bem-sucedido)."""
+    with _pausa_lock:
+        _pausa.pop(provedor, None)
+
+
 def testar(provedor: str, modelo: str) -> dict:
     """Chamada mínima para conferir chave e modelo."""
     schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
@@ -458,6 +480,7 @@ def testar(provedor: str, modelo: str) -> dict:
         chat_json(modelo, prompt, schema, max_tokens=20)
     else:
         chat_json_externo(provedor, modelo, prompt, schema, max_tokens=20)
+    liberar(provedor)
     return {"ok": True, "segundos": round(time.time() - t0, 2)}
 
 

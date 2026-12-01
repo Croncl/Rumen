@@ -340,7 +340,6 @@ def test_recua_ate_sem_response_format(chamadas, monkeypatch):
     assert llm.chat_json_externo("modelscope", "Qwen/X", "p", SCHEMA) == {"resumo": "ok"}
     assert llm.chat_json_externo("modelscope", "Qwen/X", "p", SCHEMA) == {"resumo": "ok"}
     assert enviados == ["json_schema", "json_object", None, None]
-    assert config.PROVEDORES["modelscope"]["url"] == "https://api-inference.modelscope.cn/v1"
 
 
 def test_erro_que_nao_e_de_formato_nao_rebaixa(chamadas, monkeypatch):
@@ -353,4 +352,52 @@ def test_erro_que_nao_e_de_formato_nao_rebaixa(chamadas, monkeypatch):
     config.atualizar(chaves={"modelscope": "k"})
     with pytest.raises(llm.ErroLLM, match="401"):
         llm.chat_json_externo("modelscope", "Qwen/X", "p", SCHEMA)
+    assert llm._nivel_formato == {}
+
+
+def test_modelscope_usa_o_site_da_conta():
+    assert config.endpoint("modelscope")["url"] == "https://api-inference.modelscope.ai/v1"
+    config.atualizar(sites={"modelscope": "cn"})
+    assert config.endpoint("modelscope")["url"] == "https://api-inference.modelscope.cn/v1"
+    assert config.publico()["provedores"]["modelscope"]["site"] == "cn"
+    assert config.publico()["provedores"]["modelscope"]["painel"].startswith("https://modelscope.cn")
+    # só os endereços oficiais: nada de mandar a chave para um endereço qualquer
+    for invalido in ("https://evil.example/v1", "br"):
+        with pytest.raises(config.ErroConfig):
+            config.atualizar(sites={"modelscope": invalido})
+    with pytest.raises(config.ErroConfig):
+        config.atualizar(sites={"groq": "ai"})
+    assert config.endpoint("groq")["url"] == "https://api.groq.com/openai/v1"
+
+
+def test_erro_de_conta_pausa_o_provedor_ate_corrigir(chamadas, monkeypatch):
+    from app.jobs import UsoIA
+    registro, respostas = chamadas
+    config.atualizar(tarefas={"texto": _cadeia("mistral", "ollama")}, chaves={"mistral": "k"})
+    respostas["mistral"] = llm.ErroConta("Mistral → HTTP 402: You need a subscription", 402)
+    respostas["ollama"] = {"resumo": "local"}
+    ia = UsoIA()
+    with llm.observar(ia.registrar):
+        llm.gerar_json("texto", "p1", SCHEMA)
+        llm.gerar_json("texto", "p2", SCHEMA)
+    # a Mistral foi tentada uma vez só; depois ficou em pausa
+    assert [p for p, *_ in registro] == ["mistral", "ollama", "ollama"]
+    assert ia.resumo()["fallbacks"][0]["falhas"][0]["motivo"] == "sem crédito ou assinatura (402)"
+    assert "em pausa" in ia.resumo()["fallbacks"][-1]["falhas"][0]["motivo"]
+    # chave nova pela API: sai da pausa
+    TestClient(app).put("/config", json={"chaves": {"mistral": "nova"}})
+    assert "mistral" not in llm._pausa
+
+
+def test_400_que_nao_e_de_formato_nao_fica_registrado(chamadas, monkeypatch):
+    """Ex.: ModelScope "Model id ... has no provider supported" (HTTP 400 em qualquer formato)."""
+    monkeypatch.setattr(llm, "_nivel_formato", {})
+
+    def post_openai(provedor, corpo, timeout=0):
+        raise llm.ErroLLM("ModelScope → HTTP 400: Model id : X , has no provider supported")
+
+    monkeypatch.setattr(llm, "_post_openai", post_openai)
+    config.atualizar(chaves={"modelscope": "k"})
+    with pytest.raises(llm.ErroLLM, match="no provider"):
+        llm.chat_json_externo("modelscope", "X", "p", SCHEMA)
     assert llm._nivel_formato == {}

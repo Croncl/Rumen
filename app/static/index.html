@@ -1191,6 +1191,7 @@
 
     async function carregarConfig() {
         try {
+            if (!ultimoStatus) await checarLLM();   // status (pix2tex, modelos) antes de desenhar
             [cfg, locais] = await Promise.all([api('/config'), api('/llm/modelos').catch(() => null)]);
             cadeias = Object.fromEntries(Object.entries(cfg.tarefas).map(([t, v]) => [t, v.cadeia.map(i => ({ ...i }))]));
             renderTarefas();
@@ -1329,7 +1330,12 @@
                 <div class="card-head">
                     <div style="min-width:0"><div class="card-title">${esc(p.nome)}
                         <span class="tag ${p.gratuito === 'não' ? '' : 'ok'}">grátis: ${esc(p.gratuito)}</span></div>
-                        <div class="card-sub"><code>${esc(p.env)}</code> · ${esc(p.nota || '')}</div></div>
+                        <div class="card-sub"><code>${esc(p.env)}</code> · ${esc(p.nota || '')}</div>
+                        ${p.sites ? `<div class="row" style="margin-top:0.5rem;gap:0.5rem;align-items:center">
+                            <span class="small muted">Site da conta:</span>
+                            <select class="cfg-site" data-acao-site style="width:auto;padding:0.35rem 0.6rem;font-size:0.85rem">
+                                ${Object.entries(p.sites).map(([k, nome]) => `<option value="${k}" ${k === p.site ? 'selected' : ''}>${esc(nome)}</option>`).join('')}
+                            </select></div>` : ''}</div>
                     <div class="row" style="gap:0.5rem;flex-wrap:nowrap">
                         <span class="tag ${p.tem_chave ? 'ok' : ''}">${p.tem_chave ? `✓ definida ${origem}` : 'não definida'}</span>
                         ${p.origem_chave === 'env' ? '<button class="btn btn-secondary btn-sm" data-acao="remover-chave">Remover</button>' : ''}
@@ -1362,6 +1368,16 @@
         const campo = $('#chave-valor'), valor = campo.value.trim();
         if (!valor) return showToast('Cole a chave primeiro.', true);
         if (await gravarChave($('#chave-prov').value, valor)) campo.value = '';   // não fica na tela
+    });
+    $('#cfg-chaves').addEventListener('change', async e => {
+        if (!e.target.matches('[data-acao-site]')) return;
+        const prov = e.target.closest('[data-prov]').dataset.prov;
+        try {
+            cfg = await api('/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                                         body: JSON.stringify({ sites: { [prov]: e.target.value } }) });
+            showToast(`${cfg.provedores[prov].nome}: usando ${cfg.provedores[prov].sites[e.target.value]}.`);
+            renderChaves();
+        } catch (err) { showToast(err.message, true); }
     });
     $('#cfg-chaves').addEventListener('click', e => {
         const b = e.target.closest('[data-acao="remover-chave"]');

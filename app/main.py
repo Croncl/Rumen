@@ -285,6 +285,8 @@ class NovaConfig(BaseModel):
     tarefas: Optional[dict[str, list[Item]]] = None
     chaves: Optional[dict[str, Optional[str]]] = Field(
         None, description="{provedor: chave}; vazio remove a chave gravada")
+    sites: Optional[dict[str, str]] = Field(
+        None, description='Site de provedores com mais de um endpoint, ex.: {"modelscope": "ai"}')
 
 
 @app.get("/config", tags=["Configurações"])
@@ -298,9 +300,11 @@ def salvar_config(nova: NovaConfig):
     try:
         config.atualizar(
             tarefas={t: [i.model_dump() for i in cad] for t, cad in (nova.tarefas or {}).items()},
-            chaves=nova.chaves)
+            chaves=nova.chaves, sites=nova.sites)
     except config.ErroConfig as e:
         raise HTTPException(status_code=422, detail=str(e))
+    for p in {*(nova.chaves or {}), *(nova.sites or {})}:
+        llm.liberar(p)   # chave ou site novo: sai da pausa por erro de conta
     return config.publico()
 
 
