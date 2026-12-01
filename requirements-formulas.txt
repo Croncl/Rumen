@@ -1,0 +1,7 @@
+# Opcional: fórmulas em destaque → LaTeX (pix2tex / LaTeX-OCR).
+# Usa o torch só de CPU (~800 MB) em vez do build com CUDA (vários GB).
+#   pip install -r requirements-formulas.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+torchvision==0.29.2
+pix2tex==0.1.4

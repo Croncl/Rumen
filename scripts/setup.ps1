@@ -19,6 +19,12 @@ Write-Host "Instalando dependencias..." -ForegroundColor Yellow
 & "$root\venv\Scripts\python.exe" -m pip install --upgrade pip
 & "$root\venv\Scripts\pip.exe" install -r "$root\requirements.txt"
 
+# 3. Opcional: formulas -> LaTeX (pix2tex + torch CPU, ~1 GB)
+$resp = Read-Host "Instalar suporte a formulas em LaTeX (pix2tex, ~1 GB)? [s/N]"
+if ($resp -match '^[sS]') {
+    & "$root\venv\Scripts\pip.exe" install -r "$root\requirements-formulas.txt"
+}
+
 Write-Host ""
 Write-Host "--- Configuracao Concluida! ---" -ForegroundColor Green
 Write-Host "Para iniciar a API:  .\scripts\run.ps1" -ForegroundColor Cyan

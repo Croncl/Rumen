@@ -174,6 +174,13 @@ async def diagnostico(
 # POST /ingest
 # ══════════════════════════════════════════════════════════════
 
+def _exigir_pix2tex(formulas: bool) -> None:
+    from app import formulas as fm
+    if formulas and not fm.disponivel():
+        raise HTTPException(status_code=503, detail="pix2tex não está instalado no servidor "
+                            "(necessário para formulas=true).")
+
+
 @app.post("/ingest", tags=["Ingestão"])
 async def ingest(
     arquivo: UploadFile = File(..., description="Arquivo PDF, .ipynb ou imagem"),
@@ -187,6 +194,7 @@ async def ingest(
     ocr_figuras: bool = Form(False),
     imagens_base64: bool = Form(False, description="Inclui o base64 das figuras no JSON"),
     incluir_paginas: bool = Form(False, description="Inclui o texto bruto por página"),
+    formulas: bool = Form(False, description="Fórmulas em destaque → LaTeX (pix2tex; só PDF digital)"),
 ):
     """
     Porta de entrada para outras aplicações (RAG, agentes, análises).
@@ -198,13 +206,15 @@ async def ingest(
     - **json** → documento completo com `chunks`
     - **jsonl** → um chunk por linha (`application/x-ndjson`)
     """
+    _exigir_pix2tex(formulas)
     tmp = await _save_upload(arquivo)
     try:
         pags = _parse_paginas(paginas)
 
         def _processar():
             doc = ing.ingerir(str(tmp), nome=arquivo.filename, paginas=pags, metodo=metodo,
-                              tabelas=tabelas, tabelas_ocr=tabelas_ocr, ocr_figuras=ocr_figuras)
+                              tabelas=tabelas, tabelas_ocr=tabelas_ocr, ocr_figuras=ocr_figuras,
+                              formulas=formulas)
             return doc, ing.gerar_chunks(doc, max_tokens=max_tokens, overlap_tokens=overlap,
                                          incluir_tabelas=tabelas)
 
@@ -234,10 +244,17 @@ def llm_status():
         disponiveis = set(llm.modelos_disponiveis())
     except llm.ErroLLM as e:
         return JSONResponse({"ollama": llm.OLLAMA_URL, "online": False, "erro": str(e),
-                             "modelos": config}, status_code=503)
+                             "modelos": config, "pix2tex": _pix2tex()}, status_code=503)
     return {"ollama": llm.OLLAMA_URL, "online": True,
             "modelos": {k: {"nome": m, "instalado": m in disponiveis or f"{m}:latest" in disponiveis}
-                        for k, m in config.items()}}
+                        for k, m in config.items()},
+            "pix2tex": _pix2tex()}
+
+
+def _pix2tex() -> bool:
+    """Fórmulas → LaTeX rodam em Python (pix2tex), fora do Ollama."""
+    from app import formulas as fm
+    return fm.disponivel()
 
 
 def _executar_e_indexar(caminho, nome, progresso=None, **kwargs):
@@ -268,6 +285,7 @@ async def criar_job(
     embeddings: bool = Form(True, description="Embeddings (bge-m3) de cada chunk"),
     idioma: str = Form("português", description="Idioma das descrições e resumos"),
     indexar: bool = Form(True, description="Indexa o resultado para /buscar e /perguntar"),
+    formulas: bool = Form(False, description="Fórmulas em destaque → LaTeX (pix2tex; só PDF digital)"),
 ):
     """
     Inicia o processamento completo em segundo plano e devolve o `id` do job.
@@ -286,6 +304,7 @@ async def criar_job(
         except llm.ErroLLM as e:
             raise HTTPException(status_code=503, detail=str(e))
 
+    _exigir_pix2tex(formulas)
     tmp = await _save_upload(arquivo)
     try:
         ing.detectar_tipo(str(tmp), arquivo.filename)
@@ -296,7 +315,8 @@ async def criar_job(
     funcao = _executar_e_indexar if indexar else enr.executar
     job_id = jobs.criar(
         tmp, arquivo.filename or "arquivo", funcao, etapas=etapas, idioma=idioma,
-        ingest_kwargs={"paginas": pags, "metodo": metodo, "tabelas": tabelas},
+        ingest_kwargs={"paginas": pags, "metodo": metodo, "tabelas": tabelas,
+                       "formulas": formulas},
         chunk_kwargs={"max_tokens": max_tokens, "overlap_tokens": overlap,
                       "incluir_tabelas": tabelas})
     return {"id": job_id, "status": f"/jobs/{job_id}", "resultado": f"/jobs/{job_id}/resultado"}

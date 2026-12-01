@@ -49,6 +49,7 @@ class Documento:
     headings: list = field(default_factory=list)
     figuras: list = field(default_factory=list)
     tabelas: list = field(default_factory=list)
+    formulas: list = field(default_factory=list)
     metadados: dict = field(default_factory=dict)
     avisos: list = field(default_factory=list)
     estatisticas: dict = field(default_factory=dict)
@@ -97,34 +98,67 @@ def _sha256(caminho: str) -> str:
 _RE_HIFEN = re.compile(r"(\w)-\n(\w)")
 
 
-def _paragrafos_da_pagina(page) -> list:
+def _paragrafos_da_pagina(page, formulas=None) -> list:
     """
     Agrupa as linhas da página em parágrafos (blocos do PyMuPDF), abrindo um
     parágrafo novo quando o tamanho da fonte muda — assim um título colado
     ao bloco de texto vizinho vira um parágrafo próprio.
+
+    Com `formulas` (um `formulas.Coletor`), as fórmulas em destaque saem dos
+    parágrafos e entram como parágrafos próprios (`$$latex$$`), na posição de
+    leitura.
     Retorna [(texto, y0, y1, tamanho_fonte), ...].
     """
-    paragrafos = []
-    for bloco in page.get_text("dict", sort=True)["blocks"]:
+    d = page.get_text("dict", sort=True)
+    regioes, pular = [], set()
+    if formulas is not None:
+        from app.formulas import detectar
+        regioes = detectar(d, page.rect.width, page.rect.height)
+        pular = {k for r in regioes for k in r.linhas}
+
+    paragrafos = []  # (texto, y0, y1, tam, x0, x1)
+    for bi, bloco in enumerate(d["blocks"]):
         if bloco.get("type") != 0:
             continue
-        atual, tam_ant, y0, y1 = [], None, None, None
-        for linha in bloco.get("lines", []):
+        atual, tam_ant, y0, y1, x0, x1 = [], None, None, None, None, None
+
+        def _fechar():
+            if atual:
+                paragrafos.append(("\n".join(atual), y0, y1, tam_ant, x0, x1))
+
+        for li, linha in enumerate(bloco.get("lines", [])):
+            if (bi, li) in pular:       # linha de fórmula: corta o parágrafo aqui
+                _fechar()
+                atual, y0, x0, x1 = [], None, None, None
+                continue
             spans = [s for s in linha.get("spans", []) if s.get("text", "").strip()]
             if not spans:
                 continue
             texto = "".join(s["text"] for s in linha["spans"]).strip()
             tam = max(s.get("size", 0) for s in spans)
             if atual and tam_ant and abs(tam - tam_ant) / tam_ant > 0.15:
-                paragrafos.append(("\n".join(atual), y0, y1, tam_ant))
-                atual, y0 = [], None
+                _fechar()
+                atual, y0, x0, x1 = [], None, None, None
             atual.append(texto)
             tam_ant = tam
             y0 = linha["bbox"][1] if y0 is None else y0
             y1 = linha["bbox"][3]
-        if atual:
-            paragrafos.append(("\n".join(atual), y0, y1, tam_ant))
-    return [(_RE_HIFEN.sub(r"\1\2", t), a, b, tam) for t, a, b, tam in paragrafos]
+            x0 = linha["bbox"][0] if x0 is None else min(x0, linha["bbox"][0])
+            x1 = linha["bbox"][2] if x1 is None else max(x1, linha["bbox"][2])
+        _fechar()
+
+    paragrafos = [(_RE_HIFEN.sub(r"\1\2", t), *resto) for t, *resto in paragrafos]
+    for reg in regioes:
+        bx0, by0, bx1, by1 = reg.bbox
+        par = (formulas.texto(page, reg), by0, by1, reg.tam, bx0, bx1)
+        # depois do último parágrafo da mesma coluna que começa acima da fórmula;
+        # sem nenhum, antes do primeiro parágrafo da coluna que vem abaixo
+        coluna = [i for i, p in enumerate(paragrafos) if p[4] < bx1 and p[5] > bx0]
+        acima = [i for i in coluna if paragrafos[i][1] <= by0]
+        abaixo = [i for i in coluna if paragrafos[i][1] > by0]
+        pos = acima[-1] + 1 if acima else (abaixo[0] if abaixo else len(paragrafos))
+        paragrafos.insert(pos, par)
+    return [p[:4] for p in paragrafos]
 
 
 _RE_DIGITOS = re.compile(r"\d+")
@@ -136,7 +170,7 @@ def _chave_margem(texto: str) -> str:
 
 
 def _texto_pdf_paragrafos(pdf_path: str, paginas: Optional[list],
-                          margem: float = 0.08) -> tuple:
+                          margem: float = 0.08, formulas=None) -> tuple:
     """
     PyMuPDF com parágrafos preservados (separados por linha em branco).
 
@@ -158,7 +192,7 @@ def _texto_pdf_paragrafos(pdf_path: str, paginas: Optional[list],
                 continue
             h = doc[i].rect.height
             pars = []
-            brutos = _paragrafos_da_pagina(doc[i])
+            brutos = _paragrafos_da_pagina(doc[i], formulas)
             if brutos:
                 y_min = min(b[1] for b in brutos)
                 y_max = max(b[2] for b in brutos)
@@ -295,18 +329,21 @@ def _figuras_vetoriais(pdf_path: str, paginas: Optional[list], figs_raster: list
 
 
 def _ingerir_pdf(caminho, paginas, metodo, figuras, tabelas, tabelas_ocr,
-                 ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais=False):
+                 ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais=False,
+                 formulas=None):
     diag = ext.diagnosticar(caminho)
     metodo_real = diag["metodo_recomendado"] if metodo == "auto" else metodo
 
     if metodo_real == "texto":
-        texto, removidos = _texto_pdf_paragrafos(caminho, paginas)
+        texto, removidos = _texto_pdf_paragrafos(caminho, paginas, formulas=formulas)
         if removidos:
             avisos.append(f"{removidos} cabeçalho(s)/rodapé(s) removidos do texto.")
         valido, _, _ = ext.validar_resultado_texto(texto)
         if not valido:
             avisos.append("Texto do PDF parece corrompido; usando extração com fallback.")
             texto, metodo_real = ext.extrair_texto_com_fallback(caminho, paginas, dpi=dpi)
+            if formulas is not None:
+                formulas.itens.clear()
     elif metodo_real == "ocr":
         texto = ext.extrair_texto_ocr(caminho, paginas=paginas, dpi=dpi)
     else:
@@ -381,21 +418,41 @@ def ingerir(
     tamanho_min_img: int = 5,
     dpi: int = 300,
     figuras_vetoriais: bool = False,
+    formulas: bool = False,
 ) -> Documento:
-    """Lê qualquer arquivo suportado e devolve um Documento normalizado."""
+    """Lê qualquer arquivo suportado e devolve um Documento normalizado.
+
+    `formulas=True` converte as fórmulas em destaque de PDFs digitais em LaTeX
+    (pix2tex): no texto elas aparecem como `$$...$$` e a lista completa, com o
+    texto original de cada uma, fica em `Documento.formulas`."""
     nome = nome or Path(caminho).name
     tipo = detectar_tipo(caminho, nome)
     sha = _sha256(caminho)
     avisos: list = []
 
+    coletor = None
+    if formulas and tipo == "pdf":
+        from app.formulas import Coletor
+        coletor = Coletor()
+    elif formulas:
+        avisos.append("Fórmulas em LaTeX: só para PDFs digitais.")
+
     if tipo == "pdf":
         r = _ingerir_pdf(caminho, paginas, metodo, figuras, tabelas, tabelas_ocr,
-                         ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais)
+                         ocr_figuras, tamanho_min_img, dpi, avisos, figuras_vetoriais,
+                         coletor)
     elif tipo == "ipynb":
         r = _ingerir_ipynb(caminho, paginas)
     else:
         r = _ingerir_imagem(caminho, nome, avisos)
     texto, figs, tabs, heads, meta, metodo_real, total = r
+
+    eqs = coletor.itens if coletor else []
+    if coletor and metodo_real != "texto":
+        avisos.append("Fórmulas em LaTeX: só para PDFs digitais (este foi extraído por OCR).")
+    elif eqs:
+        ok = sum(1 for f in eqs if f["latex"])
+        avisos.append(f"{len(eqs)} fórmula(s) em destaque; {ok} convertida(s) em LaTeX.")
 
     for f in figs:
         f["id"] = f"fig-p{f['pagina']}-{f['indice']}"
@@ -425,6 +482,7 @@ def ingerir(
         headings=heads,
         figuras=figs,
         tabelas=tabs,
+        formulas=eqs,
         metadados={k: str(v) for k, v in (meta or {}).items() if v not in (None, "")},
         avisos=avisos,
         estatisticas={"caracteres_extraidos": brutos,
@@ -480,13 +538,20 @@ def gerar_chunks(
     for f in doc.figuras:
         figs_por_pag.setdefault(f["pagina"], []).append(f["id"])
 
+    # Cada fórmula convertida vai para o chunk em que o seu `$$latex$$` aparece.
+    eqs = [f for f in doc.formulas if f.get("latex")]
+
     chunks = []
     for c in brutos:
         figs = []
         for p in c.paginas:
             figs.extend(figs_por_pag.pop(p, []))
+        extra = {}
+        if eqs:
+            extra["formulas"] = [f["id"] for f in eqs if f["pagina"] in c.paginas
+                                 and f"$${f['latex']}$$" in c.texto]
         chunks.append(_chunk_dict(doc, len(chunks) + 1, "texto", c.texto, c.tokens,
-                                  c.paginas, c.secao, figs))
+                                  c.paginas, c.secao, figs, **extra))
 
     # Figuras descritas (por um modelo de visão) viram chunks pesquisáveis.
     descritas = set()
@@ -561,6 +626,7 @@ def para_dict(doc: Documento, chunks: Optional[list] = None,
         "headings": doc.headings,
         "figuras": [_figura_publica(f, incluir_base64) for f in doc.figuras],
         "tabelas": [{k: v for k, v in t.items() if k != "html"} for t in doc.tabelas],
+        "formulas": doc.formulas,
         "avisos": doc.avisos,
         "tokenizador": nome_tokenizador(),
         "estatisticas": dict(doc.estatisticas),

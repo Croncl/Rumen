@@ -8,9 +8,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements-formulas.txt ./
 RUN pip install --upgrade pip \
     && pip install --prefix=/install -r requirements.txt
+
+# Fórmulas → LaTeX (pix2tex + torch CPU, ~1 GB). Para uma imagem mais leve:
+#   docker compose build --build-arg COM_FORMULAS=false
+ARG COM_FORMULAS=true
+RUN if [ "$COM_FORMULAS" = "true" ]; then \
+        pip install --prefix=/install -r requirements-formulas.txt; \
+    fi
 
 
 # ─── Estágio 2: runtime ──────────────────────────────────────
@@ -38,6 +45,11 @@ ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
 RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
     || echo "AVISO: tiktoken indisponivel no build; usando fallback chars/4"
 
+# Baixa os pesos do pix2tex no build (em runtime o container pode estar sem
+# internet e o usuário appuser não escreve em site-packages).
+RUN NO_ALBUMENTATIONS_UPDATE=1 python -W ignore -c "import importlib.util as u; \
+u.find_spec('pix2tex') and __import__('pix2tex.cli', fromlist=['LatexOCR']).LatexOCR()"
+
 # Copia o pacote app/ inteiro
 COPY app/ ./app/
 
@@ -45,6 +57,7 @@ RUN useradd -m -u 1001 appuser && mkdir -p /data && chown -R appuser /app /data
 USER appuser
 
 ENV PYTHONUNBUFFERED=1 \
+    NO_ALBUMENTATIONS_UPDATE=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata
 

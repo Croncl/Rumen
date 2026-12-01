@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rumen</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <!-- KaTeX: renderiza as fórmulas $$...$$ dos trechos. Sem internet, o LaTeX aparece como texto. -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
     <style>
         :root {
             --bg-1: #0f172a;
@@ -301,6 +305,8 @@
         .source.cited .source-n { background: rgba(56,189,248,0.2); color: var(--primary); }
         .snippet { margin-top: 0.6rem; color: #cbd5e1; font-size: 0.92rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
         .snippet.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+        .katex-display { margin: 0.4rem 0; overflow-x: auto; overflow-y: hidden; padding: 0.2rem 0; }
+        .katex { white-space: normal; color: #e2e8f0; }
         .linklike { background: none; border: none; color: var(--primary); cursor: pointer; font-size: 0.85rem; margin-top: 0.3rem; padding: 0; }
 
         .row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; }
@@ -409,6 +415,8 @@
                         <div><strong>Embeddings</strong><span>Necessário para a busca semântica</span></div></label>
                     <label class="check"><input type="checkbox" id="j-figuras">
                         <div><strong>Descrever figuras</strong><span>Modelo de visão; é a etapa mais lenta</span></div></label>
+                    <label class="check"><input type="checkbox" id="j-formulas">
+                        <div><strong>Fórmulas em LaTeX</strong><span>Converte equações de PDFs digitais (pix2tex)</span></div></label>
                     <label class="check"><input type="checkbox" id="j-indexar" checked>
                         <div><strong>Adicionar à biblioteca</strong><span>Permite buscar e perguntar sobre o documento</span></div></label>
                 </div>
@@ -769,6 +777,7 @@
         fd.append('resumo', $('#j-resumo').checked);
         fd.append('embeddings', $('#j-embeddings').checked);
         fd.append('indexar', $('#j-indexar').checked);
+        fd.append('formulas', $('#j-formulas').checked);
 
         $('#btn-job').disabled = true; $('#job-spinner').hidden = false;
         try {
@@ -988,6 +997,15 @@
         return [(t.secao || []).join(' › '), p].filter(Boolean).join(' · ');
     }
 
+    // Fórmulas convertidas pelo pix2tex chegam como $$...$$ no texto dos trechos.
+    function renderMath(el) {
+        if (!window.renderMathInElement) return;
+        renderMathInElement(el, {
+            delimiters: [{ left: '$$', right: '$$', display: true }],
+            throwOnError: false,
+        });
+    }
+
     function renderTrecho(t, n, cited) {
         const texto = t.trecho ?? t.texto ?? '';
         const longo = texto.length > 420;
@@ -1044,6 +1062,7 @@
                     ${r.fontes.length ? `<h3 class="muted" style="font-size:1rem;margin:1.5rem 0 0.8rem">Fontes</h3>
                     <div class="list">${r.fontes.map(f => renderTrecho(f, f.n, f.citada)).join('')}</div>` : ''}`;
             }
+            renderMath(out);
         } catch (e) {
             out.innerHTML = `<div class="callout warn">${esc(e.message)}</div>`;
         } finally {

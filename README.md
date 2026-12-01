@@ -15,6 +15,7 @@ Rumen engole documentos e os digere em etapas: extrai e estrutura o conteúdo de
 | Figuras | Imagens embutidas e figuras vetoriais (diagramas, gráficos), em base64 ou disco |
 | Legendas | Heurística por padrão textual (Fig., Tabela, Fonte:) |
 | Tabelas | pdfplumber (dados brutos + HTML), com fallback por OCR |
+| Fórmulas | Equações em destaque → LaTeX com pix2tex, opcional ([detalhes](#-fórmulas-em-latex)) |
 | Headings | Sumário (bookmarks) do PDF ou tamanho de fonte relativo ao corpo |
 | Metadados | Título, autor, criador, datas |
 | Diagnóstico | Indica o melhor método de extração e o `formato_recomendado` |
@@ -48,6 +49,12 @@ Dependências de sistema, necessárias só para OCR e `--metodo visual` (PDFs es
 | Linux | `sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por` |
 | macOS | `brew install poppler tesseract` |
 | Windows | [Tesseract (UB-Mannheim)](https://github.com/UB-Mannheim/tesseract/wiki) + adicionar ao `PATH` |
+
+Para converter fórmulas em LaTeX (opcional; torch só de CPU, ~1 GB):
+
+```bash
+pip install -r requirements-formulas.txt
+```
 
 Para as etapas com LLM, instale o [Ollama](https://ollama.com) e baixe os modelos da [tabela de enriquecimento](#-enriquecimento-com-llms-locais-ollama).
 
@@ -92,6 +99,7 @@ python -m app.extractor livro.pdf --modo jsonl --completo --indexar   # RAG com 
 | `--headings` | — | Lista títulos detectados |
 | `--ocr-figuras` | — | OCR nas figuras extraídas |
 | `--diagnostico` | — | Exibe o relatório e encerra |
+| `--formulas` | — | Fórmulas em destaque → LaTeX (só com `--modo jsonl`, PDF digital) |
 | `--descrever-imagens`, `--enriquecer`, `--resumo`, `--embeddings`, `--completo`, `--indexar`, `--idioma` | — | Etapas com LLM (só com `--modo jsonl`) — ver abaixo |
 
 ### Métodos de extração (PDF)
@@ -156,6 +164,8 @@ for bloco in r.json()["blocos"]:
 docker compose up --build      # primeira vez; depois, docker compose up
 ```
 
+A imagem inclui o pix2tex (fórmulas em LaTeX), o que soma cerca de 1 GB. Para uma imagem mais leve, defina `COM_FORMULAS: "false"` em `docker-compose.yml`.
+
 O container acessa o Ollama do host via `host.docker.internal`. No Linux, o Ollama precisa escutar fora do localhost (`OLLAMA_HOST=0.0.0.0` no serviço do Ollama).
 
 ---
@@ -200,6 +210,55 @@ Como os blocos são montados:
 - **Limpeza:** cabeçalhos/rodapés de página e números de página são removidos; palavras hifenizadas no fim da linha são reunidas.
 - **Tabelas** viram chunks próprios em Markdown. **Figuras** ficam referenciadas por id (o base64 só sai com `imagens_base64=true`).
 - O campo `contexto` serve para ser prefixado ao texto antes de gerar o embedding.
+
+### 🧮 Fórmulas em LaTeX
+
+Em artigos e livros técnicos, as equações saem do PDF como texto quebrado:
+índices fora do lugar, frações desmontadas, símbolos soltos. Com `--formulas`
+(CLI) ou `formulas=true` (`/ingest` e `/jobs`), as **fórmulas em destaque** (em
+linha própria) são convertidas em LaTeX:
+
+```bash
+python -m app.extractor artigo.pdf --modo jsonl --formulas
+curl -F "arquivo=@artigo.pdf" -F "formulas=true" http://localhost:8000/ingest
+```
+
+No texto do chunk, a fórmula aparece como parágrafo próprio, com o número da equação:
+
+```
+Here g(s) is a diffusivity function with the form
+
+$$g(s)=\frac{1}{1+s^{2}/K^{2}},\quad K>0.$$ (1.1)
+```
+
+O documento ganha a lista `formulas` (cada chunk aponta para as suas em `formulas`):
+
+```json
+{"id": "eq-p2-2", "pagina": 2, "numero": "1.1", "latex": "g(s)=\\frac{1}{1+s^{2}/K^{2}},\\quad K>0.",
+ "texto_original": "1 g(s) = 1 + s2/K2 , K > 0.", "bbox": [196.2, 177.7, 319.0, 201.2]}
+```
+
+Como funciona:
+
+1. **Detecção, sem modelo.** As linhas com fonte matemática (Computer Modern,
+   Latin Modern Math, STIX Math, Cambria Math…) ou símbolos matemáticos, e sem
+   prosa ao lado, são agrupadas numa região. Equações no meio da frase (inline)
+   ficam como estão.
+2. **Reconhecimento** com o [pix2tex](https://github.com/lukas-blecher/LaTeX-OCR),
+   que roda em Python, em CPU, sem Ollama. Leva cerca de 0,5 s por fórmula,
+   mais uns 10 s para carregar o modelo uma vez. O recorte é feito numa resolução
+   ajustada ao tamanho da fonte. Linhas de prosa coladas são pintadas de branco
+   antes do OCR.
+3. **Validação.** O LaTeX só entra se as chaves e os `\begin`/`\end` estiverem
+   balanceados e não houver repetição em laço. Se falhar, o pix2tex tenta mais
+   duas escalas. Se nenhuma passar, **fica o texto original**. Os resultados
+   ficam no mesmo cache SQLite do LLM.
+
+Limitações: só vale para **PDFs digitais**. Em scans (`--metodo ocr`) não há
+informação de fonte para detectar as fórmulas. O OCR também erra: num artigo
+típico, cerca de 80% das fórmulas viram LaTeX correto ou quase correto. Por
+isso o `texto_original` é sempre mantido. A interface web renderiza as fórmulas
+com KaTeX.
 
 O tamanho máximo de upload é configurável com `RUMEN_MAX_UPLOAD_MB` (padrão: 200).
 
@@ -287,6 +346,7 @@ app/
 ├── ingest.py       # documento rumen.documento/v1, figuras vetoriais, deduplicação
 ├── chunking.py     # chunks por seção com limite de tokens e overlap
 ├── limpeza.py      # cabeçalhos/rodapés, hifenização, caracteres
+├── formulas.py     # fórmulas em destaque → LaTeX (detecção + pix2tex)
 ├── enriquecer.py   # descrição de figuras, resumos, embeddings (Ollama)
 ├── llm.py          # cliente Ollama + cache SQLite
 ├── jobs.py         # processamento em segundo plano

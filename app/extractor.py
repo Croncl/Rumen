@@ -1246,6 +1246,8 @@ def main():
                    help="Aplica OCR nas figuras extraídas (requer pytesseract)")
     p.add_argument("--diagnostico", action="store_true",
                    help="Apenas exibe diagnóstico, sem extrair")
+    p.add_argument("--formulas", action="store_true",
+                   help="Fórmulas em destaque → LaTeX com pix2tex (só --modo jsonl, PDF digital)")
     llm_grp = p.add_argument_group("LLM (Ollama) — só com --modo jsonl")
     llm_grp.add_argument("--descrever-imagens", action="store_true",
                          help="Modelo de visão descreve figuras (inclui figuras vetoriais)")
@@ -1301,6 +1303,7 @@ def main():
     if args.modo == "jsonl":
         from app import enriquecer as enr
         from app import ingest
+        from app.formulas import ErroFormulas
         from app.llm import ErroLLM
         metodo_ing = args.metodo if args.metodo in ("auto", "texto", "ocr") else "auto"
         etapas = enr.Etapas(
@@ -1318,10 +1321,11 @@ def main():
                 args.arquivo, etapas=etapas, idioma=args.idioma, progresso=_progresso,
                 ingest_kwargs=dict(paginas=paginas, metodo=metodo_ing,
                                    tabelas_ocr=args.tabelas_ocr, ocr_figuras=args.ocr_figuras,
-                                   tamanho_min_img=args.tamanho_min_img, dpi=args.dpi),
+                                   tamanho_min_img=args.tamanho_min_img, dpi=args.dpi,
+                                   formulas=args.formulas),
                 chunk_kwargs=dict(max_tokens=args.tokens or 800,
                                   overlap_tokens=100 if args.overlap is None else args.overlap))
-        except ErroLLM as e:
+        except (ErroLLM, ErroFormulas) as e:
             print(f"\n❌ {e}")
             sys.exit(2)
         chunks = d.pop("chunks")

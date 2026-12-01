@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        COM_FORMULAS: "true"   # pix2tex (fórmulas → LaTeX); "false" para imagem mais leve
     container_name: rumen
     ports:
       - "8000:8000"
@@ -25,7 +27,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G
+          # o pix2tex carregado ocupa ~650 MB por worker
+          memory: 4G
           cpus: "2.0"
     restart: unless-stopped
     # Volume para arquivos temporários (evita disco do container)

@@ -77,6 +77,8 @@ def eh_lixo(paragrafo: str) -> bool:
     t = paragrafo.strip()
     if not t:
         return True
+    if t.startswith("$$"):          # fórmula reconhecida em LaTeX (app/formulas.py)
+        return False
     if len(t) > 40:
         return False
     return not _RE_PALAVRA.search(t)
