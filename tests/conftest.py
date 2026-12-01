@@ -16,7 +16,7 @@ def config_isolada(tmp_path, monkeypatch):
     monkeypatch.setenv("RUMEN_ENV_FILE", str(tmp_path / ".env"))
     from app import config
     monkeypatch.setattr(config, "_do_shell", set())
-    for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN", "MISTRAL_API_KEY"):
+    for var in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN", "MISTRAL_API_KEY", "MODELSCOPE_API_KEY"):
         monkeypatch.delenv(var, raising=False)
 
 

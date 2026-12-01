@@ -209,8 +209,8 @@ def _motivo(erro: Exception) -> str:
     return f"erro HTTP {m.group(1)}" if m else t[:120]
 
 
-# (provedor, modelo) que recusaram response_format=json_schema nesta execução
-_sem_json_schema: set = set()
+# (provedor, modelo) → nível de response_format aceito (ver chat_json_externo)
+_nivel_formato: dict = {}
 
 
 class ErroCota(ErroLLM):
@@ -278,20 +278,27 @@ def chat_json_externo(provedor: str, modelo: str, prompt: str, schema: dict,
         # modelos com raciocínio gastam tokens antes da resposta
         "max_tokens": max(2048, max_tokens * 4),
     }
-    # Schema estrito quando o provedor/modelo aceita; senão, só "é JSON".
-    r = None
-    if (provedor, modelo) not in _sem_json_schema:
-        corpo["response_format"] = {"type": "json_schema", "json_schema": {
-            "name": "resposta", "schema": schema, "strict": False}}
+    # Do mais restrito ao mais simples: schema estrito → "é JSON" → sem
+    # response_format (só a instrução no prompt + validação). O nível que o
+    # provedor/modelo recusou (HTTP 400/422) fica lembrado nesta execução.
+    formatos = [{"type": "json_schema", "json_schema": {
+                    "name": "resposta", "schema": schema, "strict": False}},
+                {"type": "json_object"}, None]
+    nivel = _nivel_formato.get((provedor, modelo), 0)
+    while True:
+        if formatos[nivel]:
+            corpo["response_format"] = formatos[nivel]
+        else:
+            corpo.pop("response_format", None)
         try:
             r = _post_openai(provedor, corpo)
+            break
         except ErroLLM as e:
-            if "HTTP 400" not in str(e) and "HTTP 422" not in str(e):
+            recusado = "HTTP 400" in str(e) or "HTTP 422" in str(e)
+            if not recusado or nivel == len(formatos) - 1:
                 raise
-            _sem_json_schema.add((provedor, modelo))
-    if r is None:
-        corpo["response_format"] = {"type": "json_object"}
-        r = _post_openai(provedor, corpo)
+            nivel += 1
+            _nivel_formato[(provedor, modelo)] = nivel
     try:
         texto = r["choices"][0]["message"].get("content") or ""
     except (KeyError, IndexError, TypeError) as e:

@@ -307,12 +307,13 @@ Além do Ollama, cada tarefa pode usar APIs externas compatíveis com OpenAI:
 | OpenRouter | `OPENROUTER_API_KEY` | sim, com restrição (50 req/dia) | `openrouter/free` |
 | DeepSeek | `DEEPSEEK_API_KEY` | não | `deepseek-flash` |
 | Mistral | `MISTRAL_API_KEY` | sim, com restrição (plano Experiment) | `mistral-small-latest` (também descreve figuras), `mistral-medium-latest` |
+| ModelScope | `MODELSCOPE_API_KEY` | sim, com restrição (cota diária; conta vinculada à Alibaba Cloud) | `Qwen/Qwen3-235B-A22B-Instruct-2507`, `Qwen/Qwen2.5-VL-72B-Instruct` (figuras) |
 | Hugging Face | `HF_TOKEN` | não (exige créditos) | `openai/gpt-oss-120b` |
 
 As cotas gratuitas mudam com frequência. Confira as da sua conta no painel de cada provedor.
 
 - **Ordem por tarefa.** *Enriquecer trechos*, *Resumo*, *Descrever figuras* e *Perguntas* têm, cada uma, uma lista ordenada de provedor e modelo. A chamada vai para o primeiro da lista. Se ele falhar (cota esgotada, HTTP 429, fora do ar, JSON inválido), passa para o próximo. Um provedor sem chave é pulado. Depois de um 429, o provedor fica em pausa pelo tempo do `Retry-After`.
-- **Padrão: só local.** Sem configuração, tudo roda no Ollama, como antes. O botão *Usar APIs gratuitas* aplica a ordem Groq → Gemini → Mistral → OpenRouter → Ollama.
+- **Padrão: só local.** Sem configuração, tudo roda no Ollama, como antes. O botão *Usar APIs gratuitas* aplica a ordem Groq → Gemini → Mistral → ModelScope → OpenRouter → Ollama.
 - **Privacidade.** Com uma API externa na lista, o texto dos trechos (e as imagens, em *Descrever figuras*) é enviado ao provedor.
 - **Chaves no `.env`.** Na aba Configurações, você escolhe o provedor, cola a chave e ela é gravada no `.env` local (raiz do projeto, ou `RUMEN_ENV_FILE`; no Docker, `/data/.env`), com permissão 600 e já ignorado pelo git. Passa a valer na hora e é carregada de novo ao iniciar a API e as CLIs. Depois disso, a interface e a API só informam **se** a chave existe e de onde veio, nunca o valor. Uma variável definida no shell antes de iniciar tem precedência e não pode ser trocada pela interface.
 - **Modelos locais.** Para o Ollama, o modelo é escolhido numa lista com o que está instalado, filtrada pela capacidade que o próprio Ollama informa: modelos de texto para enriquecer, resumo e perguntas; só modelos com visão para descrever figuras. Os de embedding não aparecem nessas listas.

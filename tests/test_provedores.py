@@ -237,7 +237,7 @@ def test_cors_fechado_por_padrao():
 
 
 def test_recua_para_json_object_quando_o_schema_e_recusado(chamadas, monkeypatch):
-    monkeypatch.setattr(llm, "_sem_json_schema", set())
+    monkeypatch.setattr(llm, "_nivel_formato", {})
     enviados = []
 
     def post_openai(provedor, corpo, timeout=0):
@@ -319,4 +319,38 @@ def test_mistral_recebe_imagem_como_texto(chamadas):
     parte = registro[0][1]["messages"][0]["content"][1]
     assert parte == {"type": "image_url", "image_url": "data:image/png;base64,QUJD"}
     assert config.PROVEDORES["mistral"]["url"] == "https://api.mistral.ai/v1"
-    assert [i["provedor"] for i in config.cadeia_gratuita("visao")] == ["gemini", "mistral", "ollama"]
+    assert [i["provedor"] for i in config.cadeia_gratuita("visao")] == \
+        ["gemini", "mistral", "modelscope", "ollama"]
+
+
+def test_recua_ate_sem_response_format(chamadas, monkeypatch):
+    """Provedor que recusa qualquer response_format (ex.: alguns modelos do ModelScope)."""
+    monkeypatch.setattr(llm, "_nivel_formato", {})
+    enviados = []
+
+    def post_openai(provedor, corpo, timeout=0):
+        rf = corpo.get("response_format")
+        enviados.append(rf["type"] if rf else None)
+        if rf:
+            raise llm.ErroLLM("ModelScope → HTTP 400: response_format is not supported")
+        return {"choices": [{"message": {"content": 'Aqui está: {"resumo": "ok"}'}}]}
+
+    monkeypatch.setattr(llm, "_post_openai", post_openai)
+    config.atualizar(chaves={"modelscope": "k"})
+    assert llm.chat_json_externo("modelscope", "Qwen/X", "p", SCHEMA) == {"resumo": "ok"}
+    assert llm.chat_json_externo("modelscope", "Qwen/X", "p", SCHEMA) == {"resumo": "ok"}
+    assert enviados == ["json_schema", "json_object", None, None]
+    assert config.PROVEDORES["modelscope"]["url"] == "https://api-inference.modelscope.cn/v1"
+
+
+def test_erro_que_nao_e_de_formato_nao_rebaixa(chamadas, monkeypatch):
+    monkeypatch.setattr(llm, "_nivel_formato", {})
+
+    def post_openai(provedor, corpo, timeout=0):
+        raise llm.ErroLLM("ModelScope → HTTP 401: token inválido")
+
+    monkeypatch.setattr(llm, "_post_openai", post_openai)
+    config.atualizar(chaves={"modelscope": "k"})
+    with pytest.raises(llm.ErroLLM, match="401"):
+        llm.chat_json_externo("modelscope", "Qwen/X", "p", SCHEMA)
+    assert llm._nivel_formato == {}

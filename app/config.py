@@ -6,7 +6,7 @@ Provedores de LLM e a ordem de uso (fallback) de cada tarefa.
   Tarefas:   texto (enriquecer trechos), resumo, visao (descrever figuras),
              resposta (perguntas com citações)
   Provedores: ollama (local) e APIs compatíveis com OpenAI: Groq, Gemini,
-             Mistral, OpenRouter, DeepSeek, Hugging Face
+             Mistral, ModelScope, OpenRouter, DeepSeek, Hugging Face
 
 Cada tarefa tem uma cadeia [{provedor, modelo}, ...]. A chamada vai para o
 primeiro provedor utilizável; se falhar (cota, fora do ar, JSON inválido), vai
@@ -89,6 +89,18 @@ PROVEDORES = {
         "nota": "Plano gratuito (Experiment) com limite baixo de requisições por segundo; "
                 "confira os limites da sua conta no console.",
     },
+    "modelscope": {
+        "nome": "ModelScope", "env": "MODELSCOPE_API_KEY", "gratuito": "sim, com restrição",
+        "url": "https://api-inference.modelscope.cn/v1",
+        "painel": "https://modelscope.cn/my/myaccesstoken",
+        "modelos": {"texto": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+                    "resumo": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+                    "resposta": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+                    "visao": "Qwen/Qwen2.5-VL-72B-Instruct"},
+        "nota": "Cota gratuita diária (cerca de 2.000 chamadas, com limite por modelo); exige "
+                "conta ModelScope vinculada à Alibaba Cloud. Os modelos disponíveis mudam: "
+                "confira no site e use Testar.",
+    },
     "huggingface": {
         "nome": "Hugging Face", "env": "HF_TOKEN", "gratuito": "não",
         "url": "https://router.huggingface.co/v1",
@@ -100,7 +112,7 @@ PROVEDORES = {
 }
 
 # Ordem sugerida para usar só cotas gratuitas, com o Ollama como última opção.
-ORDEM_GRATUITA = ["groq", "gemini", "mistral", "openrouter", "ollama"]
+ORDEM_GRATUITA = ["groq", "gemini", "mistral", "modelscope", "openrouter", "ollama"]
 
 
 class ErroConfig(ValueError):
