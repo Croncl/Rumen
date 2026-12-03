@@ -22,7 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
-DATA_DIR = Path(os.getenv("RUMEN_DATA_DIR", str(Path.home() / ".local" / "share" / "rumen")))
+from app.config import DATA_DIR
+
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rumen-job")
 _lock = threading.Lock()
 _PID = os.getpid()

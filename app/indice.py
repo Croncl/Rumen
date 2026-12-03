@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Iterable, Literal, Optional
 
 from app import llm
-from app.jobs import DATA_DIR
+from app.config import DATA_DIR
 
 CAMINHO_PADRAO = os.getenv("RUMEN_INDICE", str(DATA_DIR / "indice.sqlite"))
 ModoBusca = Literal["hibrido", "semantico", "palavras"]

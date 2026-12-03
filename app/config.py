@@ -125,9 +125,16 @@ class ErroConfig(ValueError):
     pass
 
 
+def pasta_dados() -> Path:
+    """Pasta de dados do Rumen (jobs, índice, config): RUMEN_DATA_DIR."""
+    return Path(os.getenv("RUMEN_DATA_DIR", str(Path.home() / ".local" / "share" / "rumen")))
+
+
+DATA_DIR = pasta_dados()
+
+
 def _caminho() -> Path:
-    padrao = Path(os.getenv("RUMEN_DATA_DIR", str(Path.home() / ".local" / "share" / "rumen")))
-    return Path(os.getenv("RUMEN_CONFIG", str(padrao / "config.json")))
+    return Path(os.getenv("RUMEN_CONFIG", str(pasta_dados() / "config.json")))
 
 
 _lock = threading.Lock()

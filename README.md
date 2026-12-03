@@ -427,7 +427,19 @@ Os testes usam um Ollama e APIs falsos, uma configuração e um `.env` temporár
 
 ```
 app/
-├── extractor.py    # extração (PDF, .ipynb, imagens), HTML e CLI
+├── extracao/       # extração (PDF, .ipynb, imagens), um módulo por etapa:
+│   ├── pdf.py          #   abertura com reparo, diagnóstico, metadados, rasterização
+│   ├── texto.py        #   PyMuPDF / pdftotext / OCR com fallback em cascata
+│   ├── figuras.py      #   imagens embutidas, legendas, OCR opcional
+│   ├── tabelas.py      #   pdfplumber com fallback por OCR
+│   ├── headings.py     #   títulos por tamanho de fonte
+│   ├── notebook.py     #   .ipynb
+│   ├── imagem.py       #   diagnóstico de imagens
+│   ├── validacao.py    #   texto legível × encoding corrompido
+│   ├── saida.py        #   gravação em TXT / JSON / blocos / figuras
+│   ├── saida_html.py   #   HTML dark-theme
+│   └── paginas.py      #   seleção de páginas ('1-5,8')
+├── extractor.py    # CLI de extração (python -m app.extractor)
 ├── ingest.py       # documento rumen.documento/v1, figuras vetoriais, deduplicação
 ├── chunking.py     # segmentação por seção e montagem de chunks (limite de tokens, overlap)
 ├── fatiamento.py   # fatiamento adaptativo: legislação, ofício, slides, material
@@ -435,11 +447,13 @@ app/
 ├── formulas.py     # fórmulas em destaque → LaTeX (detecção + pix2tex)
 ├── enriquecer.py   # descrição de figuras, enriquecimento, resumos, embeddings
 ├── llm.py          # cliente Ollama e APIs externas, fallback, cache SQLite
-├── config.py       # provedores, chaves (.env) e ordem de uso por tarefa
+├── config.py       # provedores, chaves (.env), ordem de uso por tarefa, pasta de dados
 ├── jobs.py         # processamento em segundo plano e uso de IA por job
 ├── indice.py       # índice SQLite (sqlite-vec + FTS5)
 ├── rag.py          # busca híbrida e perguntas com citações + CLI
-├── main.py         # API FastAPI
+├── main.py         # API FastAPI: monta o app e inclui os routers
+├── rotas/          # rotas da API por área: extracao, ingestao, jobs, rag,
+│                   #   configuracoes, sistema; helpers em comum.py
 └── static/         # frontend web
 scripts/            # setup.ps1 e run.ps1 (Windows)
 tests/
