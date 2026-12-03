@@ -57,3 +57,6 @@ docker-data/
 
 # ── Materiais de estudo grandes (opcional — remova se quiser versionar)
 # materiais/
+
+# graphify (grafo gerado; recriar com: graphify update .)
+graphify-out/
