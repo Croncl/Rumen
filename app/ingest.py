@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
 
-from app import extractor as ext
+from app import extracao as ext
 from app.chunking import contar_tokens, nome_tokenizador
 from app.limpeza import limpar_caracteres
 
@@ -242,7 +242,7 @@ def _texto_pdf_paragrafos(pdf_path: str, paginas: Optional[list],
 
 def texto_com_formulas(pdf_path: str, paginas: Optional[list] = None) -> dict:
     """
-    Texto por página (como `extractor.extrair_texto_pymupdf`), mas montado por
+    Texto por página (como `extracao.extrair_texto_pymupdf`), mas montado por
     parágrafos e com as fórmulas em destaque trocadas por `$$latex$$`. Usado
     pelas saídas clássicas (/extract, /html) quando `formulas=true`.
     """

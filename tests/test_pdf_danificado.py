@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import extractor as ext
+from app import extracao as ext
 from app import ingest
 from app.main import app
 

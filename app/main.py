@@ -40,7 +40,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 
 # ── Importa toda a lógica do extrator ─────────────────────────
-from app import extractor as ext
+from app import extracao as ext
 from app import ingest as ing
 from app import jobs
 from app import llm
